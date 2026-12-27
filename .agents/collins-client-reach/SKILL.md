@@ -604,6 +604,12 @@ The footer's **Client access** chip decides nothing.
   event says of who serves: the box is on here a moment before the service hears
   of it, and a spawn in that moment is refused as lent nothing. The four
   refusals are in `reachstatus.SHELL_REFUSALS` for the catalogue alone.
+- ***Open Local Terminal*** (`localterminal.py`) is no part of client reach: the
+  person's shell on their own device, a child of the window's, always sensitive
+  where the chip shows. Gate it on no box, cap or link, and keep its `page_kind`
+  `local`: everything that hands the agent a session's shells goes by `shell`. It
+  ends with its tab, said by `TerminalTab._end_local_terminals` and not left to a
+  finalize. `check_reach_shell_panel.py` holds it.
 - **The networks it names** are `state`'s `routes` with the network on, and
   `networks()` before that and until the first offer is out (`offered_at`). It
   has them read (`read_networks`) as the popover opens and as a new-chat screen

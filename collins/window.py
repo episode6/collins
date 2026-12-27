@@ -1524,12 +1524,12 @@ class MainWindow(Adw.ApplicationWindow):
     def _panel_ends(self, tab: TerminalTab, behavior: str | None = None) -> bool:
         """Whether quitting now would end a command running in *tab*'s
         terminal panel: its shells go with the tab where nothing keeps them
-        (`TerminalTab.keeps_shells`), and with a session the quit ends.
+        (`TerminalTab.keeps_panel_commands`), and with a session the quit ends.
         *behavior* is the quit's, the one being asked for by default."""
         if behavior is None:
             stored = self.state.get_setting("quit_with_running_sessions")
             behavior = "detach" if self._quit_detach else stored
-        outlives = tab.keeps_shells() and self._quit_fate(tab, behavior) == quitrules.DETACH
+        outlives = tab.keeps_panel_commands() and self._quit_fate(tab, behavior) == quitrules.DETACH
         return not outlives and tab.panel_has_running_command()
 
     def _editor_dirty_total(self) -> int:
@@ -5141,7 +5141,7 @@ class MainWindow(Adw.ApplicationWindow):
         if can_detach:
             body += " " + _("Detaching instead keeps the agent running in the "
                             "Collins service — open the session later to re-attach.")
-            if panel_busy and not tab.keeps_shells():
+            if panel_busy and not tab.keeps_panel_commands():
                 body += " " + _("The command ends either way.")
         # A panel-only-busy tab has no agent session to exit — say "Close Tab".
         confirm_label = _("Exit Session") if agent_busy else _("Close Tab")
@@ -6892,7 +6892,7 @@ class MainWindow(Adw.ApplicationWindow):
                 panel_busy=panel_busy,
                 unsent=unsent,
                 untouched=terminal and tab.untouched(),
-                keeps_shells=terminal and tab.keeps_shells(),
+                keeps_shells=terminal and tab.keeps_panel_commands(),
             )
             if fate == quitrules.KEEP:
                 if editor_dirty:

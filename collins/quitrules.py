@@ -24,7 +24,8 @@ The rules, from §3.10 "closing a tab ends it; quitting ends nothing":
 shows one session, so selecting a tab puts the window's others away. The
 session of a tab put away runs on in the service, whatever it is doing, and
 its terminal panel's shells with it (*keeps_shells*,
-`TerminalTab.keeps_shells`: the service has to say that it keeps them). A
+`TerminalTab.keeps_panel_commands`: the service has to say that it keeps them,
+and a command in a terminal of this device ends with the tab whatever it says). A
 tab stays open beside the selected one only while it holds something the
 switch would end: unsaved editor buffers, text a person has not sent that is
 kept nowhere else (`TerminalTab.unsent_text`), or a command in the panel of a

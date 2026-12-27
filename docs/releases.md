@@ -216,6 +216,12 @@ downloads of each version, see the
   ordinary shell instead. See [A terminal on your
   network](/guide/features#a-terminal-on-your-network).
 
+- **A terminal of your computer, beside a remote session.** *Open Local
+  Terminal* in the *Client access* popover, or *New local terminal* in a panel
+  tab's menu, opens your own shell on the computer you sit at. It lends the
+  session nothing and needs neither box ticked. It closes with its tab. See [A
+  terminal of your computer](/guide/features#a-terminal-of-your-computer).
+
 - **Sessions that can use a client's network.** With *Start new sessions ready
   for client network* on, a session is launched in a network namespace of its
   own, where connections to the subnets a client lends go to that client and

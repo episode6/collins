@@ -54,6 +54,7 @@ from . import (  # noqa: E402
     sandboxstatus,
     themes,
     transcriptlinks,
+    vtekeys,
 )
 from .api import protocol  # noqa: E402
 from .api.protocol import RequestRefused  # noqa: E402
@@ -88,6 +89,7 @@ from .linkpatterns import (  # noqa: E402
     token_at_column,
     uri_scheme,
 )
+from .localterminal import LocalTerminal  # noqa: E402
 from .newchatview import NewChatView  # noqa: E402
 from .panedsizer import PanedSizer  # noqa: E402
 from .paneldock import PanelDock  # noqa: E402
@@ -136,15 +138,6 @@ _ATTACH_ROOM_SETTLE_MS = 250
 _PCRE2_CASELESS = 0x00000008
 _PCRE2_MULTILINE = 0x00000400
 _SEARCH_FLAGS = _PCRE2_CASELESS | _PCRE2_MULTILINE
-
-# Font zoom (Ctrl+scroll / Ctrl+plus/minus/0): multiplicative steps on VTE's
-# font-scale, clamped to the range Ptyxis and GNOME Terminal allow.
-_FONT_SCALE_MIN = 0.25
-_FONT_SCALE_MAX = 4.0
-_FONT_SCALE_STEP = 1.1
-# The chords themselves are keybindings.BINDINGS' terminal.zoom-* entries:
-# `plus` is what most layouts produce only with Shift held, which GDK's own
-# matching folds away (see keymap.KeyMatcher).
 
 # Adw.Clamp's maximum-size when "terminal_max_width" is 0 (no limit): larger
 # than any real window, so the clamp never actually constrains the terminal.
@@ -982,58 +975,6 @@ def _present_image(terminal: Vte.Terminal, path: str, can_edit: bool, click: int
     )
 
 
-def _setup_smooth_scroll(terminal: Vte.Terminal) -> None:
-    """Scroll by pixels instead of whole lines (as Ptyxis does), so touchpad
-    flicks glide like the rest of the desktop instead of stepping."""
-    terminal.set_enable_fallback_scrolling(False)
-    terminal.set_scroll_unit_is_pixels(True)
-
-
-def _zoom_by(terminal: Vte.Terminal, factor: float | None) -> None:
-    """Multiply the terminal's font scale, clamped; None resets to 1.0."""
-    scale = 1.0
-    if factor is not None:
-        scale = max(_FONT_SCALE_MIN, min(_FONT_SCALE_MAX, terminal.get_font_scale() * factor))
-    terminal.set_font_scale(scale)
-
-
-def _handle_zoom_key(terminal: Vte.Terminal, keys: keymap.KeyMatcher, event: Gdk.KeyEvent) -> bool:
-    """Ctrl+plus / Ctrl+minus / Ctrl+0 by default, the zoom keys every GNOME
-    terminal claims from the shell (see keybindings for the chords)."""
-    if keys.matches("terminal.zoom-in", event):
-        _zoom_by(terminal, _FONT_SCALE_STEP)
-        return True
-    if keys.matches("terminal.zoom-out", event):
-        _zoom_by(terminal, 1 / _FONT_SCALE_STEP)
-        return True
-    if keys.matches("terminal.zoom-reset", event):
-        _zoom_by(terminal, None)
-        return True
-    return False
-
-
-def _setup_scroll_zoom(terminal: Vte.Terminal) -> None:
-    """Ctrl+scroll zooms the font, like Ptyxis's enable-zoom-scroll-ctrl.
-
-    The step is raised to the delta, so a wheel notch (|dy| = 1) is one full
-    step while a touchpad's stream of small deltas zooms smoothly instead of
-    compounding a full step per event.
-    """
-
-    def on_scroll(controller: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
-        if not controller.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
-            return False
-        _zoom_by(terminal, _FONT_SCALE_STEP ** -dy)
-        return True
-
-    # Capture phase: the zoom must win over VTE's own scrolling (and mouse
-    # reporting) while Ctrl is down.
-    scroller = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
-    scroller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-    scroller.connect("scroll", on_scroll)
-    terminal.add_controller(scroller)
-
-
 def _capture_contents(terminal: Vte.Terminal) -> str:
     """*terminal*'s current text contents including scrollback (plain text
     — VTE's dump carries no colors or attributes)."""
@@ -1305,8 +1246,8 @@ class PanelTerminal(Gtk.Box):
         self.terminal.set_audible_bell(False)
         self.terminal.connect("bell", lambda *_: self.emit("bell"))
         _setup_links(self.terminal)
-        _setup_smooth_scroll(self.terminal)
-        _setup_scroll_zoom(self.terminal)
+        vtekeys.setup_smooth_scroll(self.terminal)
+        vtekeys.setup_scroll_zoom(self.terminal)
 
         # The scrolled terminal in the frame that pins it while another
         # device owns the size (PR-3.5).
@@ -2036,25 +1977,9 @@ class PanelTerminal(Gtk.Box):
 
     def _on_key_pressed(self, ctrl, _keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
         event = ctrl.get_current_event()
-        if event is None:
-            return False
-        keys = self._keys
-        if _handle_zoom_key(self.terminal, keys, event):
-            return True
-        if self._easy_copy_paste:
-            if keys.matches("terminal.copy", event) and self.terminal.get_has_selection():
-                self.terminal.copy_clipboard_format(Vte.Format.TEXT)
-                return True
-            if keys.matches("terminal.paste", event):
-                self.terminal.paste_clipboard()
-                return True
-        if keys.matches("terminal.copy-always", event):
-            self.terminal.copy_clipboard_format(Vte.Format.TEXT)
-            return True
-        if keys.matches("terminal.paste-always", event):
-            self.terminal.paste_clipboard()
-            return True
-        return False
+        return event is not None and vtekeys.handle_panel_key(
+            self.terminal, self._keys, self._easy_copy_paste, event
+        )
 
 
 class TerminalTab(Gtk.Box):
@@ -2281,8 +2206,8 @@ class TerminalTab(Gtk.Box):
         # all this terminal does with a BEL is say that one arrived.
         self.terminal.set_audible_bell(False)
         _setup_links(self.terminal)
-        _setup_smooth_scroll(self.terminal)
-        _setup_scroll_zoom(self.terminal)
+        vtekeys.setup_smooth_scroll(self.terminal)
+        vtekeys.setup_scroll_zoom(self.terminal)
         self.terminal.connect("bell", lambda *_: self.emit("bell"))
 
         # Clicking into the terminal lowers whatever is raised over it —
@@ -2885,10 +2810,12 @@ class TerminalTab(Gtk.Box):
 
     def new_chat_worthy(self) -> bool:
         """Whether the screen holds anything worth keeping as a draft: text,
-        or a panel page open beside it (see newchat.draft_worthy)."""
+        or a panel page open beside it (see newchat.draft_worthy). A Local
+        terminal is none: it would not come back with the draft."""
         if self._new_chat is None:
             return False
-        return newchat.draft_worthy(self._new_chat.text(), bool(self._dock.pages()))
+        kept = any(getattr(page, "page_kind", None) != "local" for page in self._dock.pages())
+        return newchat.draft_worthy(self._new_chat.text(), kept)
 
     def restore_new_chat(
         self,
@@ -3402,6 +3329,7 @@ class TerminalTab(Gtk.Box):
         if self.keeps_shells():
             self.detach_panel_ptys()
             return
+        self._end_local_terminals()
         for shell in self._dock.shell_pages():
             close = getattr(shell, "close_pty", None)
             if close is not None:
@@ -3624,6 +3552,7 @@ class TerminalTab(Gtk.Box):
             on_toast=lambda text: self.emit("toast", text),
             upcoming=lambda: self.is_new_chat,
             on_open_shell=self.open_network_shell,
+            on_open_local=self.open_local_terminal,
         )
         self._reach_chip.set_visible(False)
         self._model_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
@@ -6150,6 +6079,8 @@ class TerminalTab(Gtk.Box):
         # And its "New network terminal", while the session has a network to
         # open one in.
         strip.set_network_shell_offer(self._shell_offer)
+        # And its "New local terminal", with the service on another machine.
+        strip.set_local_terminal_offer(self._local_offer, self._make_local_terminal)
         # A page arriving or the last one leaving is what makes (or unmakes)
         # a new-chat screen a draft worth keeping; no-ops after the session
         # starts (see _note_new_chat_change).
@@ -6537,9 +6468,17 @@ class TerminalTab(Gtk.Box):
         self._dock.hide_panel_terminal()
 
     def panel_has_running_command(self) -> bool:
-        """True when a command is running in any shell page of any strip —
+        """True when a command is running in any terminal page of any strip —
         even a hidden strip's job is protected by the close confirmation."""
         return self._dock.has_running_command()
+
+    def keeps_panel_commands(self) -> bool:
+        """Whether what runs in the panel runs on when this tab goes and its
+        session does not: the shells do where the service keeps them
+        (`keeps_shells`), a command in a Local terminal never does."""
+        return self.keeps_shells() and not any(
+            page.page_kind == "local" and page.page_busy() for page in self._dock.terminal_pages()
+        )
 
     def select_busy_panel_tab(self) -> None:
         """Front the shell page whose command is live, so the close
@@ -6628,6 +6567,32 @@ class TerminalTab(Gtk.Box):
             shell.open_shell(self.current_agent_cwd())
         else:
             self._dock.reveal_page(shell)
+
+    @staticmethod
+    def _local_offer() -> bool:
+        """Whether a terminal of this device is another thing than a panel
+        shell: on the service's own machine every shell is one. It asks for
+        nothing else, neither a box of the Client access chip nor a family:
+        it is no part of the session (`localterminal`)."""
+        return not apilink.is_local()
+
+    def _make_local_terminal(self) -> LocalTerminal:
+        taken = [page.number for page in self._dock.terminal_pages() if page.page_kind == "local"]
+        return LocalTerminal(max(taken, default=0) + 1)
+
+    def open_local_terminal(self) -> None:
+        """A terminal of this device beside the session, with the keyboard:
+        the Client access chip's button."""
+        if self._local_offer():
+            side = "below" if self._dock.home_position == "bottom" else "right"
+            self._dock.open_page(self._make_local_terminal(), side=side)
+
+    def _end_local_terminals(self) -> None:
+        """The tab goes, whatever its session does: nothing else could show
+        them again."""
+        for page in self._dock.terminal_pages():
+            if page.page_kind == "local":
+                page.end()
 
     def _reopen_network_shell(self, old: PanelTerminal) -> None:
         """*Open New* over a Network terminal whose network has ended: another
@@ -6741,6 +6706,7 @@ class TerminalTab(Gtk.Box):
         service, one it found running and has not shown yet included. After
         `save_panel_history`, which reads their models."""
         self._drop_front()
+        self._end_local_terminals()
         link = apilink.current()
         for entry in self._take_found_shells():
             if link is not None and apilink.has(protocol.CAP_SHELLS):
@@ -6780,6 +6746,7 @@ class TerminalTab(Gtk.Box):
             self.release_panel_ptys()
             return
         self._drop_front()
+        self._end_local_terminals()
         self._take_found_shells()
         for shell in self._dock.shell_pages():
             detach = getattr(shell, "detach_pty", None)
@@ -7478,7 +7445,7 @@ class TerminalTab(Gtk.Box):
             return False
         keys = self._keys
 
-        if _handle_zoom_key(self.terminal, keys, event):
+        if vtekeys.handle_zoom_key(self.terminal, keys, event):
             return True
 
         # Shift+Enter → newline. Terminals send the same byte for Enter and

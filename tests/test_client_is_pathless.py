@@ -232,6 +232,7 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         # reach), and the guard that ends those of a window that died.
         "reachclient": 2,
         "reachguard": 1,
+        "localterminal": 1,  # the person's own shell here, in a panel tab
         "reachroutes": 1,  # `ip`, for the networks this device is on (client reach)
         "sidebar": 1,
         "openwith": 5,
@@ -242,7 +243,7 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         "attachpanel": 2,
         "lightbox": 2,
     }
-    assert len(DEVICE) == 97
+    assert len(DEVICE) == 98
     # `openwith`'s five device sites are lookups of this device's terminal
     # preference; its launchers are local extras and nowhere else.
     assert {s for s in DEVICE if s.startswith("openwith:")} == {
@@ -315,7 +316,7 @@ def test_the_device_group_names_no_module_that_takes_a_path_of_the_services():
         "app", "blobcache", "remoteimages", "remoteuploads", "uistate", "window", "desktopentry",
         "updatecheck", "buildinfo", "connection", "prefs", "sidebar", "openwith",
         "copylabel", "terminal", "toolclient", "attachpanel", "lightbox", "sshremote", "reachclient",
-        "reachguard", "reachroutes",
+        "reachguard", "reachroutes", "localterminal",
     }
     # `reachclient` starts a command for a session, in one function (the
     # client-reach spec's I-client), and the guard, in another; it touches no

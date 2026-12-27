@@ -39,6 +39,10 @@ Under the networks is *Open Network Terminal*, where the service can start a
 panel shell in the session's network (`reach-shell`); the tab opens it. Whether
 one can be opened now is `offers_shell`, off the same facts as the boxes, for the
 tab's other ways to one as well.
+
+Last is *Open Local Terminal*, a terminal of this device (`localterminal`). It
+lends the session nothing, so no box, cap or connection is asked for it: where
+there is a chip, it works.
 """
 
 from __future__ import annotations
@@ -62,7 +66,7 @@ ICON = "collins-client-access-symbolic"
 _CHIP_ICON_PX = 12
 _CAPTION_CHARS = 44
 
-# How long a click on *Open Network Terminal* waits for the popover to be gone:
+# How long a click that opens a terminal waits for the popover to be gone:
 # its closing puts the keyboard back where it was, over any grab made meanwhile.
 _POPDOWN_MS = 50
 
@@ -90,7 +94,7 @@ class ReachChip(Gtk.MenuButton):
     `ReachClient` and *memory* its `NetMemory` (None with no app behind the
     tab), *upcoming* whether the tab is a new-chat screen, whose Send starts
     the session a tick is for, *on_toast* what says a refusal, *on_open_shell*
-    the tab's way to open a Network terminal."""
+    the tab's way to open a Network terminal, *on_open_local* a Local one."""
 
     def __init__(
         self,
@@ -101,6 +105,7 @@ class ReachChip(Gtk.MenuButton):
         on_toast: Callable[[str], None],
         upcoming: Callable[[], bool] = lambda: False,
         on_open_shell: Callable[[], None] = lambda: None,
+        on_open_local: Callable[[], None] = lambda: None,
     ) -> None:
         super().__init__()
         self._pty = pty
@@ -110,6 +115,7 @@ class ReachChip(Gtk.MenuButton):
         self._on_toast = on_toast
         self._upcoming = upcoming
         self._on_open_shell = on_open_shell
+        self._on_open_local = on_open_local
         # Ticked on the new-chat screen, for its session.
         self._ahead_net = False
         self._ahead = False
@@ -141,12 +147,15 @@ class ReachChip(Gtk.MenuButton):
         self._restart.connect("clicked", self._on_restart)
         self._net_note = _caption("")
         self._shell = Gtk.Button(label=_("Open Network Terminal"), halign=Gtk.Align.START)
-        self._shell.connect("clicked", self._on_shell)
+        self._shell.connect("clicked", lambda *_a: self._open_after(self._on_open_shell))
         self._open = _caption("")
         self._box = Gtk.CheckButton(label=_("Commands"))
         self._toggled = self._box.connect("toggled", self._on_toggled)
         self._note = _caption("")
         self._log = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._local = Gtk.Button(label=_("Open Local Terminal"), halign=Gtk.Align.START)
+        self._local.set_tooltip_text(_("A shell on this device, for you and not for the session"))
+        self._local.connect("clicked", lambda *_a: self._open_after(self._on_open_local))
         self._content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for set_margin in (
             self._content.set_margin_top,
@@ -169,6 +178,8 @@ class ReachChip(Gtk.MenuButton):
             self._open,
             self._shell,
             self._commands,
+            Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL),
+            self._local,
         ):
             self._content.append(widget)
         popover = Gtk.Popover()
@@ -393,11 +404,12 @@ class ReachChip(Gtk.MenuButton):
             self._ahead_net = box.get_active()
         self.sync()
 
-    def _on_shell(self, _button: Gtk.Button) -> None:
+    def _open_after(self, opens: Callable[[], None]) -> None:
+        """Close the popover, then have the tab open a terminal."""
         self.get_popover().popdown()
 
         def gone() -> bool:
-            self._on_open_shell()
+            opens()
             return GLib.SOURCE_REMOVE
 
         GLib.timeout_add(_POPDOWN_MS, gone)

@@ -639,7 +639,9 @@ auto-launched — below or beside the agent terminal, with **tabs of its own**:
   service's machine when that directory is gone.
 - With the service on another machine, a tab can be a **Network terminal**: a
   shell that reaches the devices on your computer's network ([a terminal on your
-  network](#a-terminal-on-your-network)).
+  network](#a-terminal-on-your-network)), or a **Local terminal**: a shell of
+  your computer itself ([a terminal of your
+  computer](#a-terminal-of-your-computer)).
 - The tab row's **+** opens another shell tab; each tab's **✕** closes it,
   asking first if a command is still running. Typing `exit` closes a tab
   too, and closing the last one hides the panel.
@@ -2060,6 +2062,20 @@ limits: TCP over IPv4 by address, and no `sudo`.
   machine does, as the agent then does.
 - A window of an older version shows one that another window opened as an ordinary
   terminal.
+
+#### A terminal of your computer
+
+**Open Local Terminal** in the chip's popover, or *New local terminal* in the menu
+of a panel tab, opens your own shell on the computer you sit at, in your home
+folder. It lends the session nothing, so it needs neither *Network* nor
+*Commands*, and the agent's terminal tools can't read it or type in it.
+
+It belongs to the tab and not to the session. Switching to another session closes
+it, unless a command runs in it, which keeps the tab open; detaching, closing the
+tab and quitting the window hang it up as closing any terminal does (what you
+started with `nohup` runs on), and it isn't restored.
+With the service on your own computer there is no such item: every panel terminal
+is one.
 
 ### Commands
 
