@@ -3470,6 +3470,8 @@ class App(Adw.Application):
         Sandboxed box accordingly."""
         if event.get("what") != "probe":
             return
+        if not apilink.has(protocol.CAP_SANDBOX):
+            return  # nobody's to read, as in _refresh_service_status (a pre-family service says it)
         sandboxstatus.set_probe_reason(event.get("reason"))
         for window in self.get_windows():
             if isinstance(window, MainWindow):
