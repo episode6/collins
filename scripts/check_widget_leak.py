@@ -196,7 +196,7 @@ def check(label: str, ok: object, detail: object = "") -> None:
 
 
 def watchdog() -> None:
-    time.sleep(112)
+    time.sleep(112)  # CI's run_e2e.py gives a check 120
     print("timed out", file=sys.stderr)
     e2e_service._stop_all()
     os._exit(3)
@@ -256,7 +256,8 @@ class Tracked:
         return number
 
     def track(self, obj) -> None:
-        if hash(obj) in self._numbers:  # its address: of one that lives, nobody else's
+        known = self._numbers.get(hash(obj))  # by its address, which a freed one's successor can have
+        if known is not None and known not in self._freed:
             return
         number = self._numbers[hash(obj)] = self._add(type(obj).__name__)
         freed = self._freed
@@ -872,8 +873,8 @@ def judge(name: str, rounds: list[tuple[Tracked, Counter]]) -> None:
     freed = all(len(tracked) and not tracked.left() and not tracked.off_main() for tracked, _ in rounds)
     counted = not any(TOPS[name] & left.keys() for _tracked, left in rounds)
     if name in PENDING:
-        said = "is" if freed and counted else "is NOT"
-        print(f"pend  {name}: what it drops {said} freed")
+        said = "is freed: TAKE IT OUT OF PENDING" if freed and counted else "is NOT freed"
+        print(f"pend  {name}: what it drops {said}")
         return
     check(f"{name}: everything it drops is freed, on the main thread", freed,
           [(t.left().most_common(5), t.off_main()) for t, _left in rounds])

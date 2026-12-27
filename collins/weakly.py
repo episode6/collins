@@ -168,8 +168,14 @@ def connect(emitter, signal: str, method, *args, drop: bool = False, after: bool
     """`emitter.connect(signal, method, *args)` without the owner of *method*
     being held; `connect_after` with *after*. With *drop* the method gets
     *args* alone, which is `lambda *_: self.method(arg)`. The id returned is
-    any handler id. *args* are held strongly: one that leads back to the
-    emitter's own tree is a leak."""
+    any handler id, and the one way to block or disconnect it: the `_by_func`
+    calls do not know the method. *args* are held strongly: one that leads
+    back to the emitter's own tree is a leak.
+
+    With the owner gone the signal gets None, once. That is no answer for a
+    void signal and False for a boolean one; for a number, an enum or a flags
+    type (a drop target's `enter`) PyGObject makes it 0 and prints a
+    TypeError."""
     owner, function = _split(method)
     return _connect(emitter, signal, owner, function, args, drop, after)
 

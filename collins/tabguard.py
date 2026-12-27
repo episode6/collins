@@ -147,7 +147,7 @@ class TabGuard:
         if self.suppressed:
             return None
         record = self._last_detached
-        if record is None or record[0]() is not widget:
+        if record is None or record[0]() != widget:
             return None  # freshly created page, or a stale close record
         self._last_detached = None
         group, origin = record[1](), record[2]()
