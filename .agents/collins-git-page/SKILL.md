@@ -631,7 +631,9 @@ the GTK-free half alike import it directly.
 picture for an image; the gap rows and `_HunkSection`s), the pinned file
 header over the top. Every hunk is its own `GtkSource.View` (decision 2:
 the header is a plain `Gtk.Box` carrying the buttons, the selection is
-hunk-scoped, gaps expand between them — a `_GapRow` before each hunk that
+hunk-scoped, gaps expand between them; every one is made by `_HunkView`,
+which calls `sourcegutter.adopt` on it, without which GtkSourceView never frees
+it — a `_GapRow` before each hunk that
 has one and a trailing one after the last, each one `⇕` button on the
 left (`unfold-symbolic`, bundled) whose click draws the whole gap, up to
 `MAX_EXPAND_ALL` lines a click; the trailing row drawn as a bare `⋯`
@@ -799,7 +801,12 @@ a hunk view (a CAPTURE-phase `GestureClick(button=3)`, claimed ahead of
 the text view's own Cut/Paste menu) pops a `Gtk.PopoverMenu` built fresh
 from a `Gio.Menu` — the two actions, then Copy / Open in editor / Add note
 / Expand context — over the `hunk.*` `SimpleActionGroup` each section
-inserts on itself. Every button, menu item and key ends in
+inserts on itself, where the menu is parented too (`contextmenu.popup_at`: a
+source view freed with a popover on it hangs the app). So **the section or the
+gap closes its menu where it replaces or drops the view it was opened on**
+(`_build_body`, `_GapRow.collapse`, `contextmenu.close`), and keeps the hunk the
+focused one while its menu has the keyboard (`_on_menu_mapped`,
+`_on_focus_leave`). Every button, menu item and key ends in
 `request_hunk(section, discard)` / `request_file(section, discard)`,
 which build a **`gitpatch.MutationRequest`** and emit
 `mutation-requested(request)` — not a Plan: the planners take the file's
@@ -1266,6 +1273,17 @@ their builders (`commit_subject_argv`, `commit_message_argv`,
 
 ## Footguns
 
+- **A closed page is freed in the close itself, and so is a hunk a reload
+  drops** (`check_widget_leak.py`: `git_close`, `git_reload`, `git_move`). Every
+  handler of the page, the sidebar and the view goes through `weakly`; a child
+  that needs its owner has `weakly.ref`; a worker's landing is a
+  `weakly.callback`, and does nothing once the page has gone. What a page has to
+  do at its end is in `page_closed` (`_shutdown`), never on `destroy`; a page
+  that is unrealized may only be moving. `_HunkView` is a plain helper: its
+  section or gap holds it (`views`), and it dies with its row. The exception on
+  purpose is `GitSidebar.run_mutation`, whose `done` and `failed` hold the page
+  until the running mutation has landed: a commit or a stage under way when its
+  page closes still finishes.
 - **Buffer paragraphs must equal patch rows.** `GtkTextBuffer` splits a
   paragraph on a lone `\r` and U+2029 as well as `\n`, so a row holding
   one shifted every later tag, number, emphasis span, cursor and search

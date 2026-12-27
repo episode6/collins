@@ -142,6 +142,24 @@ Feature-specific traps live in the feature skills; these are the general ones.
   main-loop turn (a zero timeout, never a default idle: CI's Xvfb starves
   those). `check_git_page.py` pops the files menu and asserts its allocated
   height covers its natural one.
+- **A widget freed with a popover of ours still on it** (`set_parent`; open, or
+  closed a turn ago and not unparented yet). By the widget's class, 31 tried on
+  GTK 4.22:
+
+  | The popover's parent | |
+  | --- | --- |
+  | `Gtk.TextView`, `GtkSource.View`, `Gtk.ListBox`, `Gtk.Stack`, `Gtk.FlowBox` | never returns from its dispose: the app hangs |
+  | `Gtk.Box`, `Gtk.Grid`, `Gtk.Overlay`, `Gtk.Fixed` | freed, the popover with it |
+  | every other (a row, a list view, a label, a button, a VTE, an `Adw.Bin`) | freed; the popover left for good, "still has children left" |
+
+  So `contextmenu` parents on the nearest of the second line, at the same place
+  on screen, and gives the keyboard back to what was clicked, as GTK does for a
+  popover on the clicked widget itself. The menu then outlives what it was
+  opened on: whoever drops that calls `contextmenu.close`. **An item's action
+  runs after the popover's `closed`** (measured), so a focus given back in
+  `closed` leaves the action the last word. A `Gtk.PopoverMenu` unparented while
+  it still has the keyboard is never freed (GTK 4.22; one whose clicked widget
+  takes no focus, as the session sidebar's, still goes that way).
 - `dialog.emit("response", id)` runs the handler but doesn't close an
   `Adw.AlertDialog`; `force_close()` after. An open Adw dialog swallows a
   window close.
@@ -304,16 +322,39 @@ Feature-specific traps live in the feature skills; these are the general ones.
   reference goes; never at `Gtk.Window.destroy()` for a child something still
   holds (that emits `unmap` and `unrealize`). So a `destroy` hook on a widget that
   leaks never runs, and on one that is freed it runs then, on whichever thread
-  dropped the last reference or ran the collector. Nothing that matters may
-  hang on it: it goes to the widget's explicit end (`page_closed`, the window's
-  close-page handler), and the hook is a backstop with nothing left to do.
+  dropped the last reference or ran the collector. What must happen goes to the
+  widget's explicit end (`page_closed`, the window's close-page handler).
+- **A Python function on a signal a widget sends about itself crashes when the
+  collector frees that widget** (SIGSEGV; the widget's wrapper younger than the
+  function, which is the usual case: the collector has cleared the function by
+  then). A lambda, a local function, a `functools.partial`. Those signals:
+  `destroy` on every widget, `row-selected` and `selected-rows-changed` on a
+  `Gtk.ListBox` with a selection, `page-detached` on an `Adw.TabView` with pages.
+  Safe: a bound method, a `do_dispose`, a `weak_ref` callback, any handler on a
+  child, an adjustment, a buffer, a gesture or an action, and a widget freed by
+  its count. `weakly.connect` connects a slotted object that finds itself emptied
+  and answers None, which is safe too. **One small cycle is enough** to turn a
+  free by count into one by the collector (a nested function that calls itself
+  by name and captures the widget). Hence no handler on `destroy` at all.
+- **GtkSourceView 5.18 keeps every `GtkSource.View` whose gutter was drawn**,
+  whatever Python does: (1) `gutter->lines`, what the gutter kept of its last
+  drawing, holds the view; (2) the gutter's list of renderers is never let go;
+  (3) the view's two adjustments are never freed (a `Gtk.TextView`'s are), so a
+  handler on one is on an object that lives for good: connect it at `realize` and
+  take it out at `unrealize`. A view that was never shown is freed, which is how
+  a probe that does not draw misses all this. `sourcegutter.adopt(view)` cuts (1)
+  and (2) at `unrealize` (the renderers out, then the empty gutter drawn once; one
+  without the other frees nothing) and puts the renderers back at `realize`, for
+  a view that only moved. Call it once on every view whose gutter gets a
+  renderer. What still grows is one empty dict a view.
 - **`run_dispose()` is no teardown.** On a shown `Gtk.Picture` it drops the
   paintable twice (a use after free, and a segfault), it looped for ever on a
   `GtkSource.View` with a popover parented to it, it leaves the controllers'
   handlers, and it misses what is two levels down.
-- **What is freed so far**: the rows a sidebar rebuild drops, there and then. A
-  closed git page (100 hunks: 22,000 objects and 30 MB), the hunks a reload
-  drops, a closed panel page and a session tab put away all stay for good.
+- **What is freed so far**, there and then: the rows a sidebar rebuild drops, a
+  closed git page (100 hunks: 22,000 objects and 34 MB before), the hunks a
+  reload drops, the git page's commit and list dialogs. Any other closed panel
+  page and a session tab put away stay for good.
   `PENDING` in `scripts/check_widget_leak.py` is the list; each PR of
   `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
   record of the last page in front hold nothing any more.
