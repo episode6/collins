@@ -60,6 +60,7 @@ def session(**kw):
         "busy": False,
         "unread": False,
         "waiting": False,
+        "interrupted": False,
         "link": "",
         "resumable": True,
         **kw,
@@ -241,12 +242,14 @@ def chips(html):
     "flags, seen",
     [
         ({}, []),
-        ({"running": True}, [("running", "Running")]),
+        ({"running": True}, []),
+        ({"interrupted": True}, [("interrupted", "Interrupted")]),
+        ({"running": True, "interrupted": True}, [("interrupted", "Interrupted")]),
         ({"running": True, "busy": True}, [("working", "Working")]),
         ({"unread": True}, [("unread", "Unread")]),
         ({"waiting": True}, [("waiting", "Waiting")]),
         (
-            {"running": True, "busy": True, "unread": True, "waiting": True},
+            {"running": True, "busy": True, "interrupted": True, "unread": True, "waiting": True},
             [("working", "Working"), ("unread", "Unread"), ("waiting", "Waiting")],
         ),
     ],
@@ -269,7 +272,33 @@ def test_work_wears_the_barber_pole():
     groups = home(of(running=2, busy=True), of("beta", running=1), of("gamma"))
     page = webpages.render_home(groups, "en")
     assert rows(page) == ["item busy", "item", "item"]
-    assert chips(page) == [("running", "2 running"), ("working", "Working"), ("running", "1 running")]
+    assert chips(page) == [("running", "2 open"), ("working", "Working"), ("running", "1 open")]
+
+
+@pytest.mark.parametrize(
+    "flags, look",
+    [
+        ({}, "item"),
+        ({"unread": True}, "item unseen"),
+        ({"unread": True, "interrupted": True}, "item interrupted"),
+        ({"unread": True, "interrupted": True, "busy": True}, "item busy"),
+        ({"running": False}, "item ended"),
+        ({"running": False, "unread": True}, "item ended unseen"),
+        ({"running": False, "unread": True, "interrupted": True}, "item ended interrupted"),
+    ],
+)
+def test_the_bar_says_what_the_guide_line_does(flags, look):
+    html = webpages.render_group(a_group(session(**{"running": True, **flags})), "en")
+    assert re.findall(r'<li class="(item[^"]*)">', html) == [look]
+
+
+def test_the_bars_colors_are_the_sidebars():
+    app = (Path(webpages.__file__).parent / "app.py").read_text(encoding="utf-8")
+    for ours, theirs in (("unseen", "unread"), ("interrupted", "interrupted")):
+        [color] = re.findall(rf"row\.session-child\.{theirs} \{{ border-left-color: (#\w+); \}}", app)
+        rule = f".item.{ours} {{ border-left-color: {color}; }}"
+        # After the ended row's, which is as specific and takes every side away.
+        assert rule in webpages.CSS.split(".item.ended { border-color: transparent;")[1]
 
 
 def test_what_does_not_run_is_as_dim_as_in_the_sidebar():
@@ -292,7 +321,7 @@ def test_the_pole_is_the_sidebars():
 
 def test_the_counts_of_a_group():
     page = webpages.render_home(home(of(running=2, unread=1), of("beta"), of("gamma", last="")), "en")
-    assert chips(page) == [("running", "2 running"), ("unread", "1 unread")]
+    assert chips(page) == [("running", "2 open"), ("unread", "1 unread")]
     assert "No sessions" in page
 
 

@@ -140,6 +140,7 @@ def _session(session, fields: dict, links: LinkCache) -> dict:
         "busy": runs and fields["busy"],
         "unread": fields["unread"],
         "waiting": fields["state"] == "waiting",
+        "interrupted": fields["state"] == "interrupted",
         # The link of one that ended leads to a session nobody serves, and a
         # background agent is not known to be served.
         "link": links.link(session.jsonl_path) if fields["running"] else "",
