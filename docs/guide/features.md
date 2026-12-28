@@ -2403,6 +2403,15 @@ opening the page does not use it up: the button does.
 - **A session**: its title, the beginning of its first prompt, its state, and every
   pull request linked to it, oldest first, each with its mark, state and checks. A tap opens one on GitHub.
   The status is the last one Collins fetched; loading a page doesn't ask GitHub.
+- **Attachments**, a button on the session's page, lists what the window's
+  [attachments panel](#attachments-panel) has: images the session showed or mentioned,
+  and files it sent you. A tap opens an image, a video, a sound, a PDF, a web page or
+  any text in a new tab; every row has a **Download** button, and a tap on any other
+  kind of file downloads it. What a browser can play is up to the browser.
+  An HTML report runs its own inline scripts and styles, but can't load anything or
+  reach Collins, so one that loads its charts from a CDN, or pictures from
+  files beside it, shows without them. A file over 50 MiB, or one that is no
+  longer there, is listed and can't be opened.
 
 A page is as it was when it loaded, the barber poles included: reload it to see what
 changed.
@@ -2513,7 +2522,7 @@ What Collins sees is the address a connection comes *from*, so:
   (`net.ipv4.ip_nonlocal_bind=1`), Collins cannot tell which are its own. It
   says so, and lets in only what is listed address by address.
 
-A connection carries one page and lasts a minute at most, and 32 of them can be
+A connection carries one page and lasts a minute at most (ten for an attachment), and 32 of them can be
 open at once.
 
 ## A service that serves less

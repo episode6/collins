@@ -1116,8 +1116,61 @@ def render_session(model: dict, lang: str) -> str:
         parts.append(f'<p class="dim">{_t(lang, text)}</p>')
     parts.append(_action(lang, session, model["csrf"]))
     parts += _pull_requests(lang, session["prs"])
+    attachments = f'<a class="row quiet" href="{_h(attachments_path(session["id"]))}">'
+    parts.append(f"{attachments}{_t(lang, ATTACHMENTS)}</a>")
     back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
     return _page_named(lang, _h(session["title"]), "\n".join(parts), back)
+
+
+# -- a session's attachments ------------------------------------------------------------
+
+ATTACHMENTS = N_("Attachments")
+
+
+def attachments_path(session_id: str) -> str:
+    return f"/s/{quote(session_id, safe='')}/attachments"
+
+
+def _size(size: int) -> str:
+    for unit in ("B", "kB", "MB", "GB"):
+        if size < 1000 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" or size >= 10 else f"{size:.1f} {unit}"
+        size /= 1000
+    return ""
+
+
+def render_attachments(model: dict, lang: str) -> str:
+    """The attachments of a session, each opened beside the page. *model*: the
+    session's `id` and `title`, and its `attachments`, each a `ref`, `name`,
+    `label` (what was said of it), `from` (a web picture's host), `when`, `size`
+    (None where it is not known) and `state`: "shown" by a browser, a "file" to
+    download, too "large" to send, or "gone"."""
+    path, items = attachments_path(model["id"]), []
+    for one in model["attachments"]:
+        facts = [one["label"], one["from"], "" if one["size"] is None else _size(one["size"]), one["when"]]
+        facts = [_h(fact) for fact in facts if fact]
+        href, action = "", ""
+        if one["state"] == "gone":
+            facts.append(_t(lang, N_("No longer there")))
+        elif one["state"] == "large":
+            facts.append(_t(lang, N_("Too large to open here")))
+        else:
+            href = f"{path}/{one['ref']}"
+            saved = f"{href}?download=1"
+            action = f'<a class="row quiet" href="{_h(saved)}">{_t(lang, N_("Download"))}</a>'
+            if one["state"] == "file":
+                href = saved
+        spans = "".join(f"<span>{fact}</span>" for fact in facts)
+        if href:
+            items.append(_item(href, _h(one["name"]), spans, action, away=one["state"] == "shown"))
+        else:
+            name = f'<span class="name">{_h(one["name"])}</span>'
+            text = f'<span class="open">{name}<span class="facts">{spans}</span></span>'
+            items.append(f'<li class="item ended">{text}</li>')
+    text = N_("None yet. Images the session shows or mentions and files it sends you will be here.")
+    body = _list(items) if items else f'<p class="dim">{_t(lang, text)}</p>'
+    back = _back(f"/s/{quote(model['id'], safe='')}", _h(model["title"]))
+    return _page_named(lang, _t(lang, ATTACHMENTS), body, back)
 
 
 # -- what was started ------------------------------------------------------------------
@@ -1249,6 +1302,7 @@ _ERRORS = {
     411: (N_("Length required"), N_("The request did not say how long it is.")),
     413: (N_("Too much text"), N_("The request is longer than Collins accepts.")),
     429: (N_("Too many requests"), N_("Wait a moment, then try again.")),
+    502: (N_("Not fetched"), N_("Collins could not get this picture from its address.")),
     500: (N_("Something went wrong"), N_("Collins could not answer. Its log says why.")),
 }
 

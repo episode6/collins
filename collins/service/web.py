@@ -26,7 +26,8 @@ but that somebody closed it. What follows from a `Soup.Server` used this way
   every request may be left to a handler.
 
 A connection ends by itself after `CONNECTION_IDLE_S` without a byte and, for
-the client that drips them, `CONNECTION_TOTAL_S` after it was accepted.
+the client that drips them, `CONNECTION_TOTAL_S` after it was accepted
+(`ATTACHMENT_TOTAL_S` for one a paired phone is being sent an attachment on).
 
 A request meets `_on_early` first (after its headers): the source again, the
 `Host`, the method, whose page a POST is from, the body's declared size, the
@@ -69,7 +70,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote
@@ -83,7 +84,7 @@ from .. import newchat, qrrender, remotelink, webauth, webcert, webicons, webpag
 from ..api import protocol  # noqa: E402
 from ..i18n import N_  # noqa: E402
 from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
-from . import webdrafts, weblaunch, weblists, webprojecticons  # noqa: E402
+from . import webattachments, webdrafts, weblaunch, weblists, webprojecticons  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +94,11 @@ PORT_MIN, PORT_MAX = 1024, 65535
 CONNECTIONS_MAX = 32
 CONNECTION_IDLE_S = 30
 CONNECTION_TOTAL_S = 60
+ATTACHMENT_TOTAL_S = 600  # for one that carries a file: 50 MiB over a slow network
+ATTACHMENTS_MAX = 8  # threads at once that read attachments
+# Bytes of attachments in memory: those being sent, and a whole file for each
+# thread that reads. Past it no other is read.
+ATTACHMENTS_HELD_MAX = ATTACHMENTS_MAX * webattachments.SIZE_MAX
 SWEEP_S = 10  # how often the connections are held to CONNECTION_TOTAL_S
 JSON = "application/json"
 BODY_MAX = 512 * 1024  # the longest prompt, each byte of it percent-encoded
@@ -196,13 +202,15 @@ class Certificate:
 @dataclass(frozen=True)
 class _Asked:
     """What a route answers from, beside the message: the address's query, the
-    `name` in its path (a project's, a session's id) and the paired device that
-    asks, with its token ("" and "" on a public path)."""
+    `name` in its path (a project's, a session's id), the `ref` of an attachment
+    in it, and the paired device that asks, with its token ("" and "" on a public
+    path)."""
 
     query: dict[str, str]
     device: str = ""
     token: str = ""
     name: str = ""
+    ref: str = ""
 
 
 class _BadForm(Exception):
@@ -214,6 +222,8 @@ class _Tracked:
     conn: Gio.SocketConnection
     peer: tuple[str, int]
     since: float
+    total: float = 0  # how long it may last; 0 for what every connection may
+    held: int = 0  # bytes of an attachment that libsoup keeps until they are sent
 
 
 def _peer(remote: object) -> tuple[str, int] | None:
@@ -308,6 +318,9 @@ class WebFront:
         self._feed = feed
         self.links = remotelink.LinkCache()
         self.icons = webprojecticons.Shelf(run, clock)
+        self._core = core
+        self._transcripts = webattachments.Transcripts()
+        self._reading = 0  # threads that read attachments
         self.launcher = weblaunch.Launcher(core, clock)
         self._remote_control: tuple[float, str] | None = None  # when it was read, and what it was
         # By path, then method. A path that is not public is a paired device's
@@ -335,6 +348,8 @@ class WebFront:
             "/p/*/icon": {"GET": self._project_icon},
             "/p/*/new": {"POST": lambda msg, asked: self._new_session(msg, asked, ("proj", asked.name))},
             "/s/*": {"GET": self._session},
+            "/s/*/attachments": {"GET": self._attachments},
+            "/s/*/attachments/*": {"GET": self._attachment},
             "/s/*/resume": {"POST": self._resume},
             "/launch/*": {"GET": self._launch},
             "/drafts/save": {"POST": self._save_draft},
@@ -694,13 +709,13 @@ class WebFront:
 
     def _prune(self) -> None:
         """Forget the connections that are closed, and close the ones that have
-        lasted `total_s`."""
+        lasted `total_s` (or their own `total`)."""
         now = self._clock()
         kept = []
         for tracked in self._connections:
             if tracked.conn.is_closed():
                 continue
-            if now - tracked.since >= self.total_s:
+            if now - tracked.since >= (tracked.total or self.total_s):
                 log.debug("web interface: a connection from %s took too long", tracked.peer[0])
                 self._close(tracked.conn)
                 continue
@@ -832,20 +847,26 @@ class WebFront:
         except Exception:
             log.exception("web interface: a request failed")
             self._refuse(msg, 500)
-        self._log_request(msg, path, began)
+        if msg.get_status():  # else a thread has it, and `_later` writes the line
+            self._log_request(msg, path, began)
 
-    def _find(self, path: str) -> tuple[dict[str, Callable] | None, str]:
-        """A paired device's route for *path*, as it was sent, and the name in
-        it: one whole segment, whatever is in it. None for no route."""
-        parts, name = path.split("/"), ""
+    def _find(self, path: str) -> tuple[dict[str, Callable] | None, str, str]:
+        """A paired device's route for *path*, as it was sent, the name in it:
+        one whole segment, whatever is in it, and the `ref` of an attachment.
+        None for no route."""
+        parts, name, ref = path.split("/"), "", ""
         named = parts[1] in ("p", "s", "launch") if len(parts) > 2 else False
         if named or (len(parts) == 4 and parts[1] == "drafts"):  # /drafts/save names none
             try:
                 # A project's name can be half a surrogate pair (`group_path`).
                 parts[2], name = "*", unquote(parts[2], errors="surrogatepass")
             except UnicodeDecodeError:
-                return None, ""
-        return self._paired.get("/".join(parts)), name
+                return None, "", ""
+        if len(parts) == 5 and parts[1] == "s" and webattachments.REF.fullmatch(parts[4]):
+            parts[4], ref = "*", parts[4]
+        elif "*" in parts[3:]:
+            return None, "", ""
+        return self._paired.get("/".join(parts)), name, ref
 
     def _route(self, msg: Soup.ServerMessage, path: str, query: dict[str, str]) -> None:
         methods, asked = self._public.get(path), _Asked(query)
@@ -861,8 +882,8 @@ class WebFront:
                 return
             if device is not None:
                 _id, token = webauth.parse_cookie(cookie, self.settings.port)
-                methods, name = self._find(path)
-                asked = _Asked(query, device, token, name)
+                methods, name, ref = self._find(path)
+                asked = _Asked(query, device, token, name, ref)
         if methods is None:
             self._refuse(msg, 404)
             return
@@ -1112,6 +1133,102 @@ class WebFront:
 
     def _session(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
         self._show(msg, asked, webpages.render_session, self._session_of(asked))
+
+    # -- a session's attachments
+
+    def _later(self, msg: Soup.ServerMessage, path: str, work: Callable, land: Callable[[Any], None]) -> None:
+        """Answer *msg* with *land*, on the main loop, of what *work* returns on a
+        thread. The thread may outlast the connection (a folder on a mount that
+        hangs), so there are `ATTACHMENTS_MAX` at most."""
+        if self._reading >= ATTACHMENTS_MAX:
+            self._refuse(msg, 429)
+            return
+        began = self._clock()
+
+        def caught() -> Any:
+            try:
+                return work()
+            except Exception:
+                log.exception("web interface: the attachments could not be read")
+                return None
+
+        def landed(result: Any) -> None:
+            self._reading -= 1
+            try:
+                if result is None:
+                    self._refuse(msg, 500)
+                else:
+                    land(result)
+            except Exception:
+                log.exception("web interface: a request failed")
+                self._refuse(msg, 500)
+            finally:
+                msg.unpause()
+            self._log_request(msg, path, began)
+
+        self._reading += 1
+        msg.pause()
+        self._run(caught, landed)
+
+    def _attachments_of(self, asked: _Asked) -> tuple[webattachments.Source, str] | None:
+        """Those of the session *asked* names, and its title; None for one that
+        is not listed."""
+        model = self._session_of(asked)
+        if model is None:
+            return None
+        source = webattachments.gather(self._core, self._feed().store.get_session(asked.name))
+        return source, model["session"]["title"]
+
+    def _attachments(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        found = self._attachments_of(asked)
+        if found is None:
+            self._refuse(msg, 404)
+            return
+        source, title = found
+
+        def land(rows: list[dict]) -> None:
+            model = {"id": asked.name, "title": title, "attachments": rows}
+            self._show(msg, asked, webpages.render_attachments, model)
+
+        path = f"/s/{asked.name}/attachments"
+        self._later(msg, path, lambda: webattachments.listed(source, self._transcripts), land)
+
+    def _attachment(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        """An attachment itself. It is a file an agent wrote, so its headers are
+        `webattachments`' and not a page's."""
+        found = self._attachments_of(asked)
+        if found is None:
+            self._refuse(msg, 404)
+            return
+        # A connection carries one response, so a closed one holds nothing.
+        held = sum(one.held for one in self._connections if not one.conn.is_closed())
+        if held + self._reading * webattachments.SIZE_MAX >= ATTACHMENTS_HELD_MAX:
+            self._refuse(msg, 429)
+            return
+        source, _title = found
+        download = bool(asked.query.get("download"))
+        span = msg.get_request_headers().get_list("Range")
+
+        def land(served: webattachments.Served) -> None:
+            if served.status not in (200, 206, 416):
+                self._refuse(msg, served.status)
+                return
+            self._carries(msg, len(served.data))
+            content_type = served.content_type or webattachments.OCTETS
+            self._respond(msg, served.status, content_type, served.data, served.headers)
+
+        def work() -> webattachments.Served:
+            return webattachments.serve(source, self._transcripts, asked.ref, download, span)
+
+        self._later(msg, f"/s/{asked.name}/attachments/{asked.ref}", work, land)
+
+    def _carries(self, msg: Soup.ServerMessage, held: int) -> None:
+        """The connection of *msg* is sent an attachment of *held* bytes."""
+        conn = self._connection_of(msg)
+        self._connections = [
+            replace(one, total=ATTACHMENT_TOTAL_S, held=held) if one.conn is conn else one
+            for one in self._connections
+        ]
 
     # -- what a phone starts (§3.8, §3.9)
 

@@ -151,7 +151,12 @@ class DeliveredFiles:
     `note` is the main loop's (the transcript's landing); the resolving
     runs on a thread (*spawn*), since a `realpath` is a disk read, and a
     record is admitted once that lands: a request that beats it is
-    refused, and the client asks afresh on the next click."""
+    refused, and the client asks afresh on the next click.
+
+    The web interface's list (`webattachments`) adds to it by `resolved`: a
+    file of the session's saved records, whose transcript may not have landed
+    in this run. Those are a client's to write, from what a transcript said,
+    and `as=file` admits them from then on too."""
 
     def __init__(self, spawn: Callable[[Callable[[], None], str], None] | None = None) -> None:
         self._lock = threading.Lock()
@@ -174,10 +179,7 @@ class DeliveredFiles:
                         held[record_key] = None
                         if record_key not in fresh:
                             fresh.append(record_key)
-                while len(held) > REGISTRY_PER_SESSION:
-                    held.popitem(last=False)
-            while len(self._seen) > REGISTRY_SESSIONS:
-                self._seen.popitem(last=False)
+                self._trim(held)
         if not fresh:
             return
 
@@ -193,6 +195,30 @@ class DeliveredFiles:
                             held[record_key] = real
 
         self._spawn(resolve, "delivered-files")
+
+    def _trim(self, records: OrderedDict[str, str | None]) -> None:
+        """Hold one session's *records*, and the sessions, to the bounds. Under
+        the lock."""
+        while len(records) > REGISTRY_PER_SESSION:
+            records.popitem(last=False)
+        while len(self._seen) > REGISTRY_SESSIONS:
+            self._seen.popitem(last=False)
+
+    def resolved(self, key: str, record_key: str) -> str:
+        """The path held for *record_key*, resolved and held from now on if
+        `note` never saw it. A worker thread's."""
+        with self._lock:
+            held = (self._seen.get(key) or {}).get(record_key)
+        if held:
+            return held
+        real = os.path.realpath(record_key)
+        with self._lock:
+            records = self._seen.setdefault(key, OrderedDict())
+            self._seen.move_to_end(key)
+            real = records.get(record_key) or real  # `note`'s thread may have been first
+            records[record_key] = real
+            self._trim(records)
+        return real
 
     def paths(self, key: str) -> frozenset[str]:
         with self._lock:

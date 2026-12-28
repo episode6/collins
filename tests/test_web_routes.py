@@ -122,6 +122,15 @@ class Message:
     def connect(self, signal, handler):
         self.handlers[signal] = handler
 
+    paused = False
+
+    def pause(self):
+        self.paused = True
+
+    def unpause(self):
+        assert self.paused
+        self.paused = False
+
     def set_status(self, status, _phrase):
         self.status = status
 
@@ -722,6 +731,121 @@ def test_an_id_is_an_id_the_store_has(lists, monkeypatch, change):
     monkeypatch.setattr(weblists, "session", lambda *_a: 1 / 0)
     msg = lists.get(f"/s/{change.format(one)}")
     assert msg.status == 404 and "nothing at this address" in msg.text
+
+
+def attach(lists, session_id, *files, prose=""):
+    """The session's transcript, as it is after SendUserFile sent *files*."""
+    blocks = [{"type": "text", "text": prose}] if prose else []
+    sent = {"files": [str(one) for one in files], "caption": "As <b>asked</b>"}
+    blocks.append({"type": "tool_use", "name": "SendUserFile", "id": "t", "input": sent})
+    record = {"type": "assistant", "cwd": "/w", "timestamp": "2026-12-01T09:00:00.000Z",
+              "message": {"role": "assistant", "content": blocks}}  # fmt: skip
+    lists.feed.store.get_session(session_id).jsonl_path.write_text(json.dumps(record) + "\n")
+
+
+def landed(lists, path, **kw):
+    msg = lists.get(path, **kw)
+    assert msg.paused and msg.status == 0
+    lists.front._run.land()
+    assert not msg.paused and lists.front._reading == 0
+    return msg
+
+
+def test_a_sessions_attachments(lists, tmp_path):
+    [one] = lists.stage(("first <b>", "/w/alpha"))
+    path = f"/s/{one}/attachments"
+    assert f'href="{path}"' in lists.get(f"/s/{one}").text
+    assert "None yet" in landed(lists, path).text
+    files = {"a.png": b"\x89PNG", "r.html": b"<script>1</script>", "n.log": "é".encode(), "z.zip": b"PK\0\1",
+             "v.mp4": bytes(range(100)), "p.pdf": b"%PDF"}  # fmt: skip
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    attach(lists, one, *(tmp_path / name for name in files))
+    page = landed(lists, path)
+    assert page.status == 200 and "As &lt;b&gt;asked&lt;/b&gt;" in page.text
+    assert f'href="/s/{one}"' in page.text
+    rows = re.findall(r'<a class="open" href="([^"]+)"( target)?.*?class="name">([^<]+)<', page.text)
+    found = {name: (href, bool(away)) for href, away, name in rows}
+    assert found.keys() == files.keys() and [n for n, (_h, away) in found.items() if not away] == ["z.zip"]
+    assert str(tmp_path) not in page.text
+
+    def served(name, query="", **kw):
+        return landed(lists, found[name][0].partition("?")[0] + query, **kw)
+
+    kinds = {"a.png": "image/png", "r.html": "text/html; charset=utf-8", "n.log": "text/plain; charset=utf-8",
+             "v.mp4": "video/mp4", "p.pdf": "application/pdf"}  # fmt: skip
+    for name, kind in kinds.items():
+        msg = served(name)
+        assert (msg.status, msg.body, msg.response.get_one("Content-Type")) == (200, files[name], kind)
+        assert msg.response.get_one("Content-Disposition").startswith("inline;")
+        assert msg.response.get_one("X-Content-Type-Options") == "nosniff"
+        assert msg.response.get_one("Cache-Control") == "no-store"
+    policy = served("r.html").response.get_one("Content-Security-Policy")
+    assert policy.endswith("sandbox allow-scripts") and "connect" not in policy and "'self'" not in policy
+    for name, query in [("z.zip", ""), *((name, "?download=1") for name in files)]:
+        msg = served(name, query)
+        assert (msg.body, msg.response.get_one("Content-Type")) == (files[name], "application/octet-stream")
+        assert msg.response.get_one("Content-Disposition").startswith(f'attachment; filename="{name}"')
+
+    msg = served("v.mp4", Range="bytes=10-19")
+    assert (msg.status, msg.body) == (206, bytes(range(10, 20)))
+    assert msg.response.get_one("Content-Range") == "bytes 10-19/100"
+    msg = served("v.mp4", Range="bytes=100-")
+    assert msg.status == 416 and msg.response.get_one("Content-Range") == "bytes */100"
+
+    href = found["a.png"][0]
+    assert ask(lists.front, href).status == 303  # a paired phone's alone
+    [other] = [i for i in lists.stage(("first", "/w/alpha"), ("second", "/w/alpha")) if i != one]
+    assert landed(lists, href.replace(one, other)).status == 404  # its own session's alone
+    for none in ("/", "/*", "/a.png", f"/{'0' * 32}/x"):
+        assert lists.get(path + none).status == 404
+    assert lists.get(f"/s/{uuid.uuid4()}/attachments").status == 404
+    assert landed(lists, f"{path}/{'0' * 32}").status == 404
+
+
+def test_the_attachments_hold_up_no_more_than_their_threads(lists, monkeypatch):
+    [one] = lists.stage(("first", "/w/alpha"))
+    path = f"/s/{one}/attachments"
+    waiting = [lists.get(path) for _ in range(web.ATTACHMENTS_MAX)]
+    assert all(msg.paused for msg in waiting) and lists.get(path).status == 429
+    monkeypatch.setattr(web.webattachments, "listed", lambda *_a: 1 / 0)
+    while lists.front._run.jobs:
+        lists.front._run.land()
+    assert {msg.status for msg in waiting} == {500} and not any(msg.paused for msg in waiting)
+    assert lists.front._reading == 0
+
+
+def test_what_is_being_sent_is_bounded(lists, tmp_path, monkeypatch):
+    """libsoup keeps a body until it is sent, which may take minutes."""
+    monkeypatch.setattr(web.webattachments, "SIZE_MAX", 10)
+    monkeypatch.setattr(web, "ATTACHMENTS_HELD_MAX", 20)
+    [one] = lists.stage(("first", "/w/alpha"))
+    (tmp_path / "a.txt").write_text("x" * 10)
+    attach(lists, one, tmp_path / "a.txt")
+    path = f"/s/{one}/attachments/{web.webattachments.ref(str(tmp_path / 'a.txt'))}"
+    assert landed(lists, path, port=50001).status == 200
+    waits = lists.get(path, port=50002)
+    assert waits.paused and lists.get(path, port=50003).status == 429  # one sent, one read
+    lists.front._run.land()
+    assert waits.status == 200 and lists.get(path, port=50003).status == 429
+    next(one for one in lists.front._connections if one.peer[1] == 50001).conn.closed = True
+    assert landed(lists, path, port=50003).status == 200
+
+
+def test_a_connection_that_carries_an_attachment_may_last(lists, tmp_path):
+    [one] = lists.stage(("first", "/w/alpha"))
+    (tmp_path / "a.txt").write_text("a")
+    attach(lists, one, tmp_path / "a.txt")
+    front = lists.front
+    front._connections.clear()
+    landed(lists, f"/s/{one}/attachments/{web.webattachments.ref(str(tmp_path / 'a.txt'))}")
+    [tracked] = front._connections
+    front._clock.now += front.total_s + 1
+    front._prune()
+    assert not tracked.conn.closed
+    front._clock.now += web.ATTACHMENT_TOTAL_S
+    front._prune()
+    assert tracked.conn.closed
 
 
 def test_a_running_session_has_its_link(lists):
@@ -1968,7 +2092,7 @@ def test_the_pages_keep_to_the_policy(lang):
     pages = [webpages.render_cert({"fingerprint": "AB"}, lang), webpages.render_unpaired({}, lang)]
     pages += [webpages.render_pair({"code": "", "notice": n}, lang) for n in ("", *webpages.PAIR_NOTICES)]
     pages += [webpages.render_pair({"code": "AB", "notice": ""}, lang)]
-    errors = (400, 403, 404, 405, 411, 413, 429, 500, 418)
+    errors = (400, 403, 404, 405, 411, 413, 429, 500, 502, 418)
     pages += [webpages.render_error({"status": n}, lang) for n in errors]
     for page in pages:
         assert page.startswith("<!DOCTYPE html>") and f'<html lang="{lang}">' in page

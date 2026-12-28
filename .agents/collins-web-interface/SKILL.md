@@ -41,6 +41,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
 | `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
 | `service/webprojecticons.py` | `Shelf`: each project's `project-icon.svg` in memory, read on a thread, with the version its address carries |
+| `service/webattachments.py` | A session's attachments: the list, and each file with its type, policy and part (`listed`, `serve`: a worker's) |
 | `service/weblaunch.py` | `Launcher`: the New session form and its check, the launches and what their page says, a resume's spawn request, `own_trees` and `project_path` |
 | `service/webdrafts.py` | New-session drafts: `decide` (where a save's text goes), `before_client_write` (what a window's write keeps), both pure, and `Desk`, which applies them to `AppState`, with the page memory and the limits |
 | `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
@@ -326,6 +327,32 @@ answers a 303 to `/` with the cookie.
   it `item_fields`; the pty table is asked once (`StoreFeed.running`). Nothing may
   be added per session that reads a file.
 
+## Attachments
+
+- **The list is the window's**: the saved records (`session_attachments`) with the
+  transcript's over them, less what was struck off. A session that runs gives what its
+  `TranscriptModel` holds; one that does not has its transcript read whole, on the
+  worker, once per version (`Transcripts`): a session only a phone ever showed has
+  almost nothing saved.
+- **`gather` is the main loop's and reads nothing; `listed` and `serve` are a
+  thread's.** `WebFront._later` pauses the message and always unpauses it, whatever the
+  work raised and whether or not the phone is still there. A thread on a mount that
+  hangs keeps one of the `ATTACHMENTS_MAX` places; with none left it is a 429, and so
+  is a file past `ATTACHMENTS_HELD_MAX`: libsoup keeps a body until it is sent.
+- **No path is in an address, or on the page.** A `ref` is looked up in that session's
+  list. A file that is no picture is served from the path it had when the service first
+  saw it (`DeliveredFiles.resolved`, D51's rule); a picture's name must lead to a picture.
+- **The policies are per kind** (`POLICIES`), tried in Firefox (the video plays and
+  seeks, the PDF opens, the script runs and its `fetch` and `document.cookie` fail).
+  Video and pictures have no `sandbox`: the browser's player asks for the file again,
+  and from an opaque origin that goes without the `Lax` cookie. PDF has none either:
+  Chrome's viewer does not start in one. **HTML must keep its sandbox**, and never get
+  `allow-same-origin`: that would be an agent's script with the phone's pairing. It can still
+  navigate itself away, which no CSP stops, with nothing but its own contents.
+- **A video is sent by parts** of `PART_MAX`, less than was asked for, which browsers
+  follow; a download ignores `Range`. The connection may last `ATTACHMENT_TOTAL_S`.
+- A web image is fetched by the service (`RemoteBlobs`), so one on its localhost shows.
+
 ## What a phone starts
 
 - **The form has no rule of its own.** Its boxes are `newchat.effective_sandbox` and
@@ -451,6 +478,7 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
 | --- | --- |
 | both handlers, the accept, the sweep, the settings' life, on fakes (headers and addresses are libsoup's and Gio's own) | `tests/test_web_routes.py` |
 | the lists, on a real store / the pages, on hostile text | `tests/test_weblists.py` / `tests/test_webpages.py` |
+| the attachments: the list, links, ranges, types | `tests/test_webattachments.py` |
 | the icons held: one thread, a folder once in a while, the bound | `tests/test_webprojecticons.py` |
 | the form's defaults, each road of a prompt, a launch's states, a resume, a path | `tests/test_weblaunch.py` |
 | every row of the drafts' decision, the page memory, a window's writes through a real `ServiceCore` | `tests/test_webdrafts.py` |
