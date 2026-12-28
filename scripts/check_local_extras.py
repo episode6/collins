@@ -410,8 +410,10 @@ def surfaces(win, local: bool) -> None:
     check(f"[{say}] the attachment menu's Show in Folder", ("Show in Folder" in labels) is local, labels)
     for label in ("Copy Path", "Remove From List"):
         check(f"[{say}] the attachment menu keeps {label}", label in labels, labels)
+    view.set_records([document])
+    check(f"[{say}] the attachment row's save button",
+          view._rows[document.key]._save_btn.get_visible() is not local)
     before, key = len(LAUNCHER_CALLS), document.key
-    view._records[document.key] = document
     view.open(document)  # a row that is no picture: the default app
     if local:
         view._on_show_folder(None, GLib.Variant("s", document.key))
@@ -519,6 +521,29 @@ def _not_local_attachments(view, document: Attachment, notes: list[str]) -> None
         check("[not local] a .desktop file is never handed to an app",
               made == [] and len(notes) == said + 2 and "plain documents" in notes[-1],
               (made, notes[said:]))
+        # The save button takes any file, to where the chooser said.
+        unnamed = Attachment(key=f"{PROJECT}/notes.pdf", kind="file")
+        view.set_records([document, launcher, unnamed])
+        toasts: list[str] = []
+        view._toast = toasts.append
+        before, said = len(LAUNCHER_CALLS), len(notes)
+        for one in (document, launcher):
+            landed = len(toasts) + 1
+            name, dest = save_attachment(view, one)
+            e2e_service.wait_until(lambda n=landed: len(toasts) >= n, timeout_s=5.0)
+            try:
+                with open(one.key, "rb") as theirs, open(dest, "rb") as ours:
+                    same = theirs.read() == ours.read()
+            except OSError:
+                same = False
+            check(f"[not local] {name} is saved to this device",
+                  same and name == os.path.basename(one.key) and not os.access(dest, os.X_OK), (name, toasts))
+        check("[not local] …with nothing launched, and nothing said to the terminal",
+              LAUNCHER_CALLS[before:] == [] and len(notes) == said, notes[said:])
+        _name, dest = save_attachment(view, unnamed)
+        e2e_service.wait_until(lambda: len(notes) > said, timeout_s=5.0)
+        check("[not local] a refused file is said so, and none is written",
+              "couldn't fetch" in notes[-1] and not os.path.exists(dest), notes[said:])
         # A file inside the project that the session's agent never named is
         # not the blob GET's to hand over: said out loud, nothing launched.
         unnamed = Attachment(key=f"{PROJECT}/notes.pdf", kind="file")
@@ -532,14 +557,42 @@ def _not_local_attachments(view, document: Attachment, notes: list[str]) -> None
 
 
 class _Picked:
-    """A `Gtk.FileDialog` stand-in for the composer's *Attach file*: its
-    `open_finish` hands over a file of this device's."""
+    """A `Gtk.FileDialog` stand-in for the composer's *Attach file* and the
+    attachments' save button: its `open_finish` and `save_finish` hand over
+    a file of this device's."""
 
     def __init__(self, path: str) -> None:
         self.path = path
 
     def open_finish(self, _result):
         return Gio.File.new_for_path(self.path)
+
+    save_finish = open_finish
+
+    def save(self, _parent, _cancellable, done) -> None:
+        done(self, None)
+
+
+def save_attachment(view, one: Attachment, copy_suffix: str = "") -> tuple[str, str]:
+    """Press the save button of *one*'s row, the chooser answering at once:
+    (the name it was offered, where it went)."""
+    dest = f"{E2E}/device/saved-{os.path.basename(one.key)}"
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest):
+        os.unlink(dest)  # an earlier save's, of a file with the same name
+    names: list[str] = []
+    real = attachpanel_mod.Gtk.FileDialog
+
+    def dialog(title="", initial_name=""):
+        names.append(initial_name)
+        return _Picked(dest)
+
+    attachpanel_mod.Gtk.FileDialog = dialog
+    try:
+        view._rows[one.key]._save_btn.emit("clicked")
+    finally:
+        attachpanel_mod.Gtk.FileDialog = real
+    return (names[0] if names else ""), dest
 
 
 def attach(tab, local: bool) -> None:

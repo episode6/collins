@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-27. Full change history: git log for this file.
+# fork. Last modified: 2026-12-28. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -4785,6 +4785,7 @@ class TerminalTab(Gtk.Box):
             forget=weakly.callback(self.forget_attachment),
             notify=weakly.callback(self.feed_message),
             session_key=weakly.callback(self.image_session, dead=""),
+            toast=weakly.fn(self, lambda tab, text: tab.emit("toast", text)),
         )
         view.set_size_request(attachpanel.PANEL_WIDTH, -1)
         weakly.connect(view, "close-requested", self.close_attachments, drop=True)

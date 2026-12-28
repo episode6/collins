@@ -100,6 +100,9 @@ downloads of each version, see the
   worktree while its agent is being stopped, nor a new session in a worktree
   of the same repository. When nobody can tell whether the agent stopped, that
   holds for up to two minutes more.
+- **Save an attachment to your computer.** In a window connected to another
+  machine, every row of the attachments panel has a save button that downloads
+  the file to where you pick, whatever its type.
 - **Closed panels give their memory back.** The window kept every git page, pull
   request, terminal and panel it had closed, every hunk a reload had replaced and
   the sidebar's old rows for as long as it ran: about 34 MB for each git page with

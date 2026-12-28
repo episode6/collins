@@ -307,7 +307,9 @@ would open the wrong file on the wrong machine:
 - A clicked link that is not `http`, `https` or `mailto`.
 
 *Open With…* on a picture or a plain document (pdf, txt, md, csv, json,
-log) still works: it hands your desktop app the window's cached copy.
+log) still works: it hands your desktop app the window's cached copy. To
+keep a file, of any type, use the save button beside it in the
+[attachments panel](./features#attachments-panel).
 
 A Ctrl+click on a file outside the session's project, which a window on
 the box hands to the default app, opens in the built-in editor instead:

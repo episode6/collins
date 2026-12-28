@@ -240,10 +240,10 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         "copylabel": 1,
         "terminal": 1,
         "toolclient": 1,  # open_in_browser's http(s) page
-        "attachpanel": 2,
+        "attachpanel": 3,  # two launchers, and an attachment saved where the chooser said
         "lightbox": 2,
     }
-    assert len(DEVICE) == 98
+    assert len(DEVICE) == 99
     # `openwith`'s five device sites are lookups of this device's terminal
     # preference; its launchers are local extras and nowhere else.
     assert {s for s in DEVICE if s.startswith("openwith:")} == {
@@ -336,6 +336,7 @@ def test_the_device_group_names_no_module_that_takes_a_path_of_the_services():
         "copylabel:open_uri:UriLauncher.new",
         "terminal:_launch_web:UriLauncher.new",
         "toolclient:ToolClient.open_in_browser:UriLauncher.new",
+        "attachpanel:_write_copy:shutil.copyfile",  # an attachment saved here: no launcher
         "attachpanel:AttachmentsView._launch:FileLauncher.new",
         "attachpanel:AttachmentsView._launch_default:FileLauncher.new",
         "lightbox:ImageLightbox._on_open_with_clicked:FileLauncher.new",
