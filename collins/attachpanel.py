@@ -50,9 +50,9 @@ from __future__ import annotations
 import os
 import shutil
 import threading
+import uuid
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 import gi
 
@@ -61,7 +61,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import apilink, blobcache, contextmenu, editorfiles, pictures, scrolling, weakly  # noqa: E402
-from .attachrecords import Attachment  # noqa: E402
+from .attachrecords import Attachment, save_name  # noqa: E402
 from .i18n import _  # noqa: E402
 
 # How wide the panel rides over the terminal. Wide enough that a screenshot
@@ -235,11 +235,13 @@ class AttachmentsView(Gtk.Box):
 
     def focus_list(self) -> None:
         """Put the keyboard on the newest picture — the last row, since this
-        list runs oldest-first. A row is a button, so that is one Enter from
-        the lightbox and one Shift+Tab from the picture before it. An empty
-        list has only its scroller to offer."""
+        list runs oldest-first: on its face, one Enter from the lightbox.
+        An empty list has only its scroller to offer."""
         row = self._list.get_last_child()
-        (row if row is not None else self._scroller).grab_focus()
+        if isinstance(row, _Row):
+            row.focus_face()
+        else:
+            self._scroller.grab_focus()
 
     def has_focus_within(self) -> bool:
         root = self.get_root()
@@ -438,9 +440,11 @@ class AttachmentsView(Gtk.Box):
                 return
             then(self, str(path))
 
-        self._fetch_copy(one, weakly.fn(self, fetched))
+        self._fetch_copy(one, self.session_key(), weakly.fn(self, fetched))
 
-    def _fetch_copy(self, one: Attachment, landed: Callable[[Path | None, str | None], None]) -> None:
+    def _fetch_copy(
+        self, one: Attachment, session: str, landed: Callable[[Path | None, str | None], None]
+    ) -> None:
         """Fetch *one* into this device's blob cache and hand *landed* the
         copy, or why there is none.
 
@@ -449,7 +453,6 @@ class AttachmentsView(Gtk.Box):
         rewritten on the service would open as it was, and one refusal (a
         click before the service's scan had the record) would stand for
         the app's run. The blob's tag makes an unchanged file a 304."""
-        session = self.session_key()
         pictures.forget(one.key)
         if one.kind == "image":
             pictures.fetch(one.key, landed, session=session)
@@ -466,9 +469,12 @@ class AttachmentsView(Gtk.Box):
         run or opened, and the person has named the place. *copy_suffix* is
         the type its preview turned out to be, for a web image whose address
         has none."""
-        dialog = Gtk.FileDialog(title=_("Save attachment"), initial_name=_save_name(one, copy_suffix))
+        dialog = Gtk.FileDialog(title=_("Save attachment"), initial_name=save_name(one, copy_suffix))
         root = self.get_root()
         parent = root if isinstance(root, Gtk.Window) else None
+
+        # Read now: the tab, which knows it, can go while the chooser is up.
+        session = self.session_key()
 
         # Kept until the chooser answers, and `_save_to` until the file is
         # written: a download the person asked for outlives a closed panel.
@@ -480,11 +486,11 @@ class AttachmentsView(Gtk.Box):
             if dest is None:
                 self._notify(_("couldn't save that file: that place isn't a folder on this computer"))
                 return
-            self._save_to(one, dest)
+            self._save_to(one, session, dest)
 
         dialog.save(parent, None, weakly.landing(picked))
 
-    def _save_to(self, one: Attachment, dest: str) -> None:
+    def _save_to(self, one: Attachment, session: str, dest: str) -> None:
         """Fetch *one* and write it at *dest*, a path of this device's."""
 
         def written(error: str | None) -> bool:
@@ -501,7 +507,7 @@ class AttachmentsView(Gtk.Box):
             args = (path, dest, weakly.landing(written))
             threading.Thread(target=_write_copy, args=args, name="attachment-save", daemon=True).start()
 
-        self._fetch_copy(one, weakly.landing(fetched))
+        self._fetch_copy(one, session, weakly.landing(fetched))
 
     def _with_local_file(self, one: Attachment, then: Callable[[AttachmentsView, str], None]) -> None:
         """Hand *then* a real file for *one*, downloading it if it is remote.
@@ -687,12 +693,17 @@ class _Row(Gtk.Box):
         only picture rows decode anything."""
         return self._one.kind == "image"
 
+    def focus_face(self) -> None:
+        self._face.grab_focus()
+
     def update(self, one: Attachment) -> None:
         """Re-label the row for a fresh sighting of the same attachment —
         the picture (or the file the icon names) is the same file, so the
         slot is left alone."""
         self._one = one
-        # On the service's machine the file is already here (Show in Folder).
+        # For the files of another machine. On the service's own there is no
+        # button, a web image's row included: Show in Folder has the files,
+        # and the image is on the web (Copy Address, Open With…).
         self._save_btn.set_visible(not apilink.is_local())
         if one.kind == "image":
             self._label.set_label(one.label)
@@ -851,26 +862,23 @@ def _copy_may_open(one: Attachment) -> bool:
     return blobcache.hands_to_an_app(one.key)
 
 
-def _save_name(one: Attachment, copy_suffix: str) -> str:
-    """The name the save dialog starts with: the file's own; a web image's
-    from its address, with the type it was served as when that says none."""
-    if not one.remote:
-        return one.filename
-    name = unquote(os.path.basename(urlsplit(one.key).path.rstrip("/"))).replace("/", "_") or "image"
-    if not editorfiles.is_image_path(name) and editorfiles.is_image_path("x" + copy_suffix):
-        name += copy_suffix
-    return name
-
-
 def _write_copy(copy: Path, dest: str, landed: Callable[[str | None], bool]) -> None:
     """Copy the cache's *copy* to *dest* (a thread's work), then *landed*
     with what went wrong, or None. The bytes alone: the new file has this
-    device's default mode, never an executable one."""
+    device's default mode, never an executable one. Written beside *dest*
+    and moved into place, so a copy that fails leaves no half a file and
+    whatever was there before."""
     error = None
+    partial = os.path.join(os.path.dirname(dest), f".{uuid.uuid4().hex}.part")
     try:
-        shutil.copyfile(copy, dest)
+        shutil.copyfile(copy, partial)
+        os.replace(partial, dest)
     except OSError as err:
         error = str(err)
+        try:
+            os.unlink(partial)
+        except OSError:
+            pass
     GLib.idle_add(landed, error, priority=GLib.PRIORITY_DEFAULT)
 
 

@@ -546,7 +546,6 @@ def _not_local_attachments(view, document: Attachment, notes: list[str]) -> None
               "couldn't fetch" in notes[-1] and not os.path.exists(dest), notes[said:])
         # A file inside the project that the session's agent never named is
         # not the blob GET's to hand over: said out loud, nothing launched.
-        unnamed = Attachment(key=f"{PROJECT}/notes.pdf", kind="file")
         view._records[unnamed.key] = unnamed
         before, said = len(LAUNCHER_CALLS), len(notes)
         view.open(unnamed)

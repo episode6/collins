@@ -1011,7 +1011,7 @@ list does not touch. **Saving is not opening**: a client that is not
 `local` has a save button beside every row (`_Row._save_btn`,
 `AttachmentsView.save`), any suffix allowed; the chooser names a file of
 this device's, the blob is fetched as above (`_fetch_copy`) and its bytes
-copied there on a thread (`_write_copy`), kept going by `weakly.landing`
+written there on a thread (`_write_copy`, a temporary moved into place), kept going by `weakly.landing`
 if the panel closes. The
 "new images" handle badge needs both an announced-set and a moving timestamp
 baseline; a lightbox showing suppresses its own echo by key
