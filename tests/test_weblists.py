@@ -182,7 +182,7 @@ class Links:
         return LINK
 
 
-def test_thirty_to_a_page_in_the_sidebars_order_whatever_runs(staged):
+def test_thirty_to_a_page_in_the_sidebars_order_whatever_runs(staged, monkeypatch):
     staged.stage(*[(f"s{n}", "/w/alpha") for n in range(65)])
     for name in ("s0", "s31"):
         staged.run(staged.ids[name])
@@ -196,7 +196,10 @@ def test_thirty_to_a_page_in_the_sidebars_order_whatever_runs(staged):
     assert links.asked == [staged.store.get_session(staged.ids["s31"]).jsonl_path]  # this page's alone
     last = weblists.group(staged, key, "3", Links())
     assert [(one["title"], one["link"]) for one in last["sessions"] if one["running"]] == [("s64", "")]
-    assert page["running"] is True  # as it is on a page where none of them is
+    still = {staged.ids["s0"]}  # s31 has: nothing on page 2 runs, and the group still does
+    monkeypatch.setattr(staged, "_running", lambda: still)
+    page = weblists.group(staged, key, "2", Links())
+    assert not any(one["running"] for one in page["sessions"]) and page["running"] is True
     for asked, at in (("", 1), ("0", 1), ("-1", 1), ("x", 1), ("3", 3), ("4", 3), ("9" * 5000, 1), ("²", 1)):
         assert weblists.group(staged, key, asked, Links())["page"] == at, asked[:9]
     weblists.home(staged)
