@@ -279,9 +279,10 @@ answers a 303 to `/` with the cookie.
   `sandbox`, nothing from any origin, and inline styles and an embedded PNG, which
   icons are drawn with and the pages' own policy would strip. As an `<img>` nothing
   in it runs; the policy is for whoever opens the address itself.
-- **What runs comes first on a group's page** (`running`, on every page of the list;
-  `sessions` are the others, thirty to a page). The form is then behind a button
-  (`webpages.new_path`, `?new=1`); a `?draft=` and a form that came back show it
+- **A group's page has its sessions in the sidebar's order, running or not** (the
+  user's ruling, 2026-12-27), thirty to a page, so one that runs may be on a later
+  page. While any of the group's runs, on whatever page (the model's `running`), the
+  form is behind a button (`webpages.new_path`, `?new=1`); a `?draft=` and a form that came back show it
   always. A row with a link leads to Claude, and *Details* to `/s/<id>`.
 - **A row at work has the sidebar's barber pole** (`.item.busy`), a group's too. It is
   a copy of `app.py`'s rule, and `test_the_pole_is_the_sidebars` holds the two

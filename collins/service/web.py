@@ -1090,8 +1090,8 @@ class WebFront:
         self, msg: Soup.ServerMessage, asked: _Asked, key: tuple, form: dict | None = None, status: int = 200
     ) -> None:
         """A group's page; *form* is its form come back, with what is wrong.
-        The address can name a draft for the form to hold. Where something runs
-        the page is what runs and a button, which asks for the form (`new`)."""
+        The address can name a draft for the form to hold. While any of
+        the group's sessions runs, a button that asks for it (`new`) is in its place."""
         model = weblists.group(self._feed(), key, asked.query.get("page") or "", self.links)
         if model is not None:
             self._with_icons([model])

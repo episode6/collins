@@ -2383,9 +2383,9 @@ opening the page does not use it up: the button does.
   *Favorites*, as in the sidebar. What you archived is not listed, even while the
   window shows it, and neither is a draft. With nothing running, the form that starts a new
   one ([below](#start-a-session-from-the-phone)) is above them.
-- **Where sessions are running, they come first**, under *Running*, and the form is
-  behind a **New session** button. A tap opens one in Claude, and *Details* its page
-  here; one with no link opens that page.
+- **A running session** keeps its place in that order and says *Running*. A tap opens
+  it in Claude, and *Details* its page here; one with no link opens that page. While a
+  project has one, the form is behind a **New session** button.
 - **A session at work** has the sidebar's barber pole down the edge of its row, and
   so does the row of a project with one in it, which says *Working* too. The stripes stand still on a phone
   set to reduce motion.

@@ -269,7 +269,7 @@ def script():
     store.set_show_archived(False)
     yield 1000
 
-    running = IDS["newest"]
+    running, other = IDS["oldest"], IDS["newest"]
     win.open_session(store.get_session(running))
     yield from until(lambda: store.get_item(running).running)
     row = win.sidebar._rows[running]
@@ -286,11 +286,13 @@ def script():
     page = phone.get("/p/alpha")[2].decode()
     check("the phone has its chip", "Running" in here[running][3], here)
     check("and its row is its link, for a page of its own", link in page, page)
-    check("above the others", list(here) == [running, IDS["oldest"]], here)
+    window = [row[1] for row in dict(in_the_window(win))["ALPHA"]]
+    check("in the window's order, not above the others", [row[1] for row in here.values()] == window, here)
+    check("which has it below", list(here) == [other, running], here)
     check("with a button for the form", "/p/alpha?new=1" in page and 'id="new"' not in page, page)
     check("which leads to it", 'id="new"' in phone.get("/p/alpha?new=1")[2].decode())
     check("and Resume for the one that does not run",
-          f'action="/s/{IDS["oldest"]}/resume"' in here[IDS["oldest"]][4], here)  # fmt: skip
+          f'action="/s/{other}/resume"' in here[other][4], here)  # fmt: skip
     check("the projects count it", "1 running" in rows_of(phone.get("/")[2].decode())[2][3])
     page = phone.get(f"/s/{running}")[2].decode()
     check("and its own page has the link", f'href="{LINK}"' in page and "/resume" not in page, page)
