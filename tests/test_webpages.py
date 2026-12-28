@@ -265,11 +265,18 @@ def test_work_wears_the_barber_pole():
     runs = {"running": True, "resumable": False}
     works = {**runs, "busy": True}
     page = a_group(session(**works), session(**works, link=LINK), session(**runs), session())
-    assert rows(webpages.render_group(page, "en")) == ["item busy", "item busy", "item", "item"]
+    assert rows(webpages.render_group(page, "en")) == ["item busy", "item busy", "item", "item ended"]
     groups = home(of(running=2, busy=True), of("beta", running=1), of("gamma"))
     page = webpages.render_home(groups, "en")
     assert rows(page) == ["item busy", "item", "item"]
     assert chips(page) == [("running", "2 running"), ("working", "Working"), ("running", "1 running")]
+
+
+def test_what_does_not_run_is_as_dim_as_in_the_sidebar():
+    app = (Path(webpages.__file__).parent / "app.py").read_text(encoding="utf-8")
+    [dim] = re.findall(r":not\(\.running\) \.session-title \{\s*(opacity: [\d.]+;)", app)
+    [rule] = re.findall(r"\.item\.ended \.name[^{]*\{[^}]*\}", webpages.CSS)
+    assert dim in rule
 
 
 def test_the_pole_is_the_sidebars():

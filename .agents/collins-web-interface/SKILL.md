@@ -284,6 +284,9 @@ answers a 303 to `/` with the cookie.
   page. While any of the group's runs, on whatever page (the model's `running`), the
   form is behind a button (`webpages.new_path`, `?new=1`); a `?draft=` and a form that came back show it
   always. A row with a link leads to Claude, and *Details* to `/s/<id>`.
+- **A session that does not run is flat, with dimmed text** (`.item.ended`), as the
+  sidebar's `:not(.running)` rows; `test_what_does_not_run_is_as_dim_as_in_the_sidebar`
+  holds the opacity to `app.py`'s. Groups and drafts keep their cards.
 - **A row at work has the sidebar's barber pole** (`.item.busy`), a group's too. It is
   a copy of `app.py`'s rule, and `test_the_pole_is_the_sidebars` holds the two
   together. `busy` counts for what runs alone, as the sidebar's `.running.busy`; a
