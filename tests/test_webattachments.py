@@ -144,3 +144,21 @@ def test_a_web_picture_is_fetched_by_the_service(tmp_path):
     served = serve(found, Transcripts(), row["ref"], False, None)
     assert (served.status, served.content_type, served.data) == (200, "image/png", b"png")
     assert 'filename="plot.png"' in served.headers["Content-Disposition"]
+
+
+def test_a_record_that_makes_no_sense_costs_no_other_row(tmp_path):
+    (tmp_path / "a.txt").write_text("x")
+    record = {**attachrecords.to_record(sent(tmp_path / "a.txt")), "last": 1e18}
+    bad = attachrecords.sighting("http://[::1", source=attachrecords.LIGHTBOX, now=1.0)
+    found = source(bad, saved=attachrecords.from_records([record]))
+    rows = {row["name"]: row for row in listed(found, Transcripts())}
+    assert len(rows) == 2 and (rows["a.txt"]["when"], rows["a.txt"]["state"]) == ("", "shown")
+    assert "gone" in {row["state"] for row in rows.values()}
+
+
+def test_what_is_resolved_is_held_with_no_thread():
+    held = blobs.DeliveredFiles(lambda _fn, _name: 1 / 0)
+    assert held.resolved("s", "/x/../a") == "/a" and held.paths("s") == {"/a"}
+    for number in range(blobs.REGISTRY_SESSIONS):
+        held.resolved(f"s{number}", "/a")
+    assert held.paths("s") == frozenset()

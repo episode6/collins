@@ -211,6 +211,13 @@ def _shown_as(name: str, fd: int) -> tuple[str, str] | None:
     return (TEXT, "still") if _is_text(os.pread(fd, SNIFF, 0)) else None
 
 
+def _when(moment: float) -> str:
+    try:
+        return _relative_time(datetime.fromtimestamp(moment)) if moment else ""
+    except (ValueError, OverflowError, OSError):  # state.json can say anything
+        return ""
+
+
 def listed(source: Source, transcripts: Transcripts) -> list[dict]:
     """The attachments as `webpages.render_attachments` takes them."""
     rows = []
@@ -221,13 +228,14 @@ def listed(source: Source, transcripts: Transcripts) -> list[dict]:
             "name": name,
             "label": one.caption or one.context or "",
             "from": "",
-            "when": _relative_time(datetime.fromtimestamp(one.last)) if one.last else "",
+            "when": _when(one.last),
             "size": None,
             "state": "gone",
         }
         if one.remote:
             # Fetched when it is asked for, and always a picture.
-            row["from"], row["state"] = urlsplit(one.key).hostname or "", "shown"
+            if remoteimages.url_error(one.key) is None:
+                row["from"], row["state"] = urlsplit(one.key).hostname or "", "shown"
         else:
             path = _path(source, one)
             opened = _open(path) if path else None

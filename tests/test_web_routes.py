@@ -815,6 +815,23 @@ def test_the_attachments_hold_up_no_more_than_their_threads(lists, monkeypatch):
     assert lists.front._reading == 0
 
 
+def test_what_is_being_sent_is_bounded(lists, tmp_path, monkeypatch):
+    """libsoup keeps a body until it is sent, which may take minutes."""
+    monkeypatch.setattr(web.webattachments, "SIZE_MAX", 10)
+    monkeypatch.setattr(web, "ATTACHMENTS_HELD_MAX", 20)
+    [one] = lists.stage(("first", "/w/alpha"))
+    (tmp_path / "a.txt").write_text("x" * 10)
+    attach(lists, one, tmp_path / "a.txt")
+    path = f"/s/{one}/attachments/{web.webattachments.ref(str(tmp_path / 'a.txt'))}"
+    assert landed(lists, path, port=50001).status == 200
+    waits = lists.get(path, port=50002)
+    assert waits.paused and lists.get(path, port=50003).status == 429  # one sent, one read
+    lists.front._run.land()
+    assert waits.status == 200 and lists.get(path, port=50003).status == 429
+    next(one for one in lists.front._connections if one.peer[1] == 50001).conn.closed = True
+    assert landed(lists, path, port=50003).status == 200
+
+
 def test_a_connection_that_carries_an_attachment_may_last(lists, tmp_path):
     [one] = lists.stage(("first", "/w/alpha"))
     (tmp_path / "a.txt").write_text("a")

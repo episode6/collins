@@ -2408,8 +2408,8 @@ opening the page does not use it up: the button does.
   and files it sent you. A tap opens an image, a video, a sound, a PDF, a web page or
   any text in a new tab; every row has a **Download** button, and a tap on any other
   kind of file downloads it. What a browser can play is up to the browser.
-  An HTML report runs its own inline scripts and styles, but is cut off from Collins
-  and from the network, so one that loads its charts from a CDN, or pictures from
+  An HTML report runs its own inline scripts and styles, but can't load anything or
+  reach Collins, so one that loads its charts from a CDN, or pictures from
   files beside it, shows without them. A file over 50 MiB, or one that is no
   longer there, is listed and can't be opened.
 

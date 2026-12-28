@@ -96,6 +96,9 @@ CONNECTION_IDLE_S = 30
 CONNECTION_TOTAL_S = 60
 ATTACHMENT_TOTAL_S = 600  # for one that carries a file: 50 MiB over a slow network
 ATTACHMENTS_MAX = 8  # threads at once that read attachments
+# Bytes of attachments in memory: those being sent, and a whole file for each
+# thread that reads. Past it no other is read.
+ATTACHMENTS_HELD_MAX = ATTACHMENTS_MAX * webattachments.SIZE_MAX
 SWEEP_S = 10  # how often the connections are held to CONNECTION_TOTAL_S
 JSON = "application/json"
 BODY_MAX = 512 * 1024  # the longest prompt, each byte of it percent-encoded
@@ -220,6 +223,7 @@ class _Tracked:
     peer: tuple[str, int]
     since: float
     total: float = 0  # how long it may last; 0 for what every connection may
+    held: int = 0  # bytes of an attachment that libsoup keeps until they are sent
 
 
 def _peer(remote: object) -> tuple[str, int] | None:
@@ -1162,9 +1166,9 @@ class WebFront:
                 msg.unpause()
             self._log_request(msg, path, began)
 
-        self._run(caught, landed)
         self._reading += 1
         msg.pause()
+        self._run(caught, landed)
 
     def _attachments_of(self, asked: _Asked) -> tuple[webattachments.Source, str] | None:
         """Those of the session *asked* names, and its title; None for one that
@@ -1196,6 +1200,11 @@ class WebFront:
         if found is None:
             self._refuse(msg, 404)
             return
+        # A connection carries one response, so a closed one holds nothing.
+        held = sum(one.held for one in self._connections if not one.conn.is_closed())
+        if held + self._reading * webattachments.SIZE_MAX >= ATTACHMENTS_HELD_MAX:
+            self._refuse(msg, 429)
+            return
         source, _title = found
         download = bool(asked.query.get("download"))
         span = msg.get_request_headers().get_list("Range")
@@ -1204,7 +1213,7 @@ class WebFront:
             if served.status not in (200, 206, 416):
                 self._refuse(msg, served.status)
                 return
-            self._let_last(msg, ATTACHMENT_TOTAL_S)
+            self._carries(msg, len(served.data))
             content_type = served.content_type or webattachments.OCTETS
             self._respond(msg, served.status, content_type, served.data, served.headers)
 
@@ -1213,11 +1222,12 @@ class WebFront:
 
         self._later(msg, f"/s/{asked.name}/attachments/{asked.ref}", work, land)
 
-    def _let_last(self, msg: Soup.ServerMessage, total: float) -> None:
-        """Give the connection of *msg* *total* seconds in all."""
+    def _carries(self, msg: Soup.ServerMessage, held: int) -> None:
+        """The connection of *msg* is sent an attachment of *held* bytes."""
         conn = self._connection_of(msg)
         self._connections = [
-            replace(one, total=total) if one.conn is conn else one for one in self._connections
+            replace(one, total=ATTACHMENT_TOTAL_S, held=held) if one.conn is conn else one
+            for one in self._connections
         ]
 
     # -- what a phone starts (§3.8, §3.9)

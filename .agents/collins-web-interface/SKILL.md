@@ -337,7 +337,8 @@ answers a 303 to `/` with the cookie.
 - **`gather` is the main loop's and reads nothing; `listed` and `serve` are a
   thread's.** `WebFront._later` pauses the message and always unpauses it, whatever the
   work raised and whether or not the phone is still there. A thread on a mount that
-  hangs keeps one of the `ATTACHMENTS_MAX` places; with none left it is a 429.
+  hangs keeps one of the `ATTACHMENTS_MAX` places; with none left it is a 429, and so
+  is a file past `ATTACHMENTS_HELD_MAX`: libsoup keeps a body until it is sent.
 - **No path is in an address, or on the page.** A `ref` is looked up in that session's
   list. A file that is no picture is served from the path it had when the service first
   saw it (`DeliveredFiles.resolved`, D51's rule); a picture's name must lead to a picture.
@@ -346,7 +347,8 @@ answers a 303 to `/` with the cookie.
   Video and pictures have no `sandbox`: the browser's player asks for the file again,
   and from an opaque origin that goes without the `Lax` cookie. PDF has none either:
   Chrome's viewer does not start in one. **HTML must keep its sandbox**, and never get
-  `allow-same-origin`: that would be an agent's script with the phone's pairing.
+  `allow-same-origin`: that would be an agent's script with the phone's pairing. It can still
+  navigate itself away, which no CSP stops, with nothing but its own contents.
 - **A video is sent by parts** of `PART_MAX`, less than was asked for, which browsers
   follow; a download ignores `Range`. The connection may last `ATTACHMENT_TOTAL_S`.
 - A web image is fetched by the service (`RemoteBlobs`), so one on its localhost shows.

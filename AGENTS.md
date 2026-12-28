@@ -815,7 +815,7 @@ its own (`web.ICON_HEADERS`: sandboxed, nothing loaded from anywhere).
 lists the saved records under what the transcript names and serves each file, all of
 it on a thread with the message paused (`WebFront._later`, 8 at once). A `ref` is a
 hash looked up in that session's list, never a path; an agent's HTML runs its inline
-scripts in a CSP sandbox with no network and no cookie.
+scripts in a CSP sandbox that loads nothing and has no cookie.
 **What a phone starts** is `service/weblaunch.py`'s `Launcher`: the New session
 form's defaults (the functions the window's screen asks, `newchat.effective_*` and
 `claudemodels`, never a rule of its own), the check of what comes back, a launch's
