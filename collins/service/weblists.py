@@ -88,18 +88,15 @@ def home(feed) -> list[dict]:
 
 
 def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
-    """One group as `webpages.render_group` takes it: every session of it that
-    runs, and of the others those on its page *page* (as the address has it; the
-    nearest there is, for one there is not). None for a group that is not
-    listed."""
+    """One group as `webpages.render_group` takes it: the sessions on its page
+    *page* (as the address has it; the nearest there is, for one there is not), in
+    the sidebar's order whether they run or not, and whether any of the group's
+    is `running`, on this page or another. None for a group that is not listed."""
     found = dict(groups(feed)).get(key)
     if found is None:
         return None
     ptys = feed.running()
-    running, sessions = [], []
-    for one in found:
-        fields = feed.item_fields(one, ptys)
-        (running if _runs(fields) else sessions).append((one, fields))
+    sessions = [(one, feed.item_fields(one, ptys)) for one in found]
     pages = max(1, -(-len(sessions) // PAGE))
     # Six digits: `int` takes its time over a very long one.
     at = min(max(1, int(page)), pages) if page.isdecimal() and len(page) <= 6 else 1
@@ -109,7 +106,7 @@ def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
         "folder": folder(feed, key, found),
         "page": at,
         "pages": pages,
-        "running": [_session(*row, links) for row in running],
+        "running": any(_runs(fields) for _one, fields in sessions),
         "sessions": [_session(*row, links) for row in sessions[(at - 1) * PAGE : at * PAGE]],
     }
 

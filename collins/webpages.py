@@ -966,26 +966,22 @@ def render_group(model: dict, lang: str) -> str:
     its New session `form` (None for a button that
     leads to it, and in Favorites, where nothing starts), its `drafts` (each an
     `id` and its `text`), what the address says of the one in the form (`kept`: a
-    word of `KEPT`, or "saved"), the sessions that are `running`, and of the others
-    the `sessions` of this `page` of `pages` (`render_session` says what one is)."""
+    word of `KEPT`, or "saved"), and the `sessions` of this `page` of `pages`, in
+    their order (`render_session` says what one is)."""
     here, csrf = group_path(model["kind"], model["name"]), model["csrf"]
     group, form = (model["kind"], model["name"]), model["form"]
     parts = []
     if form is not None:
         parts.append(_new_session(lang, group, form, model["kept"], csrf))
-        parts += _drafts(lang, group, model["drafts"])
-    if model["running"]:
-        parts.append(f"<h2>{_t(lang, N_('Running'))}</h2>")
-        parts.append(_sessions(lang, model["running"], csrf))
-    if form is None and model["kind"] != "fav":
+    elif model["kind"] != "fav":
         label = N_("New chat") if model["kind"] == "chats" else N_("New session")
         parts.append(f'<a class="row" href="{_h(new_path(group))}">{_t(lang, label)}</a>')
+    if parts:  # all but Favorites
         parts += _drafts(lang, group, model["drafts"])
-    if parts and (model["sessions"] or not model["running"]):
         parts.append(f"<h2>{_t(lang, N_('Sessions'))}</h2>")
     if model["sessions"]:
         parts.append(_sessions(lang, model["sessions"], csrf))
-    elif not model["running"]:
+    else:
         parts.append(f'<p class="dim">{_t(lang, N_("No sessions"))}</p>')
     page, pages = model["page"], model["pages"]
     if pages > 1:
