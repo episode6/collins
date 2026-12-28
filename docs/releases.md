@@ -46,7 +46,8 @@ downloads of each version, see the
   the sidebar's barber pole on whatever is at work, its green or red line on
   a run that is unread or was interrupted, its gray text on whatever
   isn't running, and its pull request mark, with a link to each pull request
-  on the session's own page.
+  on the session's own page, and to its attachments, to look at (images, videos,
+  text, HTML, PDFs) or download.
   A new session or chat starts from the phone, with the model, effort,
   sandbox and worktree choices of the window's own screen; an ended one is
   resumed, and a folder added as a project. What you write there is saved as

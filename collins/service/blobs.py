@@ -194,6 +194,21 @@ class DeliveredFiles:
 
         self._spawn(resolve, "delivered-files")
 
+    def resolved(self, key: str, record_key: str) -> str:
+        """The path held for *record_key*, resolved now if `note` never saw it
+        (a session that has not run in this service). A worker thread's."""
+        with self._lock:
+            held = (self._seen.get(key) or {}).get(record_key)
+        if held:
+            return held
+        self.note([key], [record_key])
+        real = os.path.realpath(record_key)
+        with self._lock:
+            records = self._seen.get(key) or {}
+            if records.get(record_key) is None and record_key in records:
+                records[record_key] = real
+            return records.get(record_key) or real
+
     def paths(self, key: str) -> frozenset[str]:
         with self._lock:
             return frozenset(real for real in (self._seen.get(key) or {}).values() if real)

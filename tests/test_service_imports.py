@@ -43,6 +43,7 @@ def test_the_service_and_the_api_load_no_gtk():
         "hosting", "tracking", "finish",  # PR-1.12a: the session on the service
         "bgagents",  # PR-1.12d: the background agents
         "web",  # the web interface (GLib, Gio and Soup)
+        "webattachments",  # a session's attachments, for a phone
         "weblists",  # and what it lists
         "weblaunch",  # and what it starts
         "keeper",  # PR-3.6: the keeper (stdlib only) and its client

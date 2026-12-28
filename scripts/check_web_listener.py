@@ -20,6 +20,8 @@ a phone does. On loopback, with this check's address on the list by itself:
 - the projects, one project and one session of a staged store, by the paired
   phone: whatever is in a name or a title is text, and the address on the list is
   the one that answers;
+- a session's attachments: each kind under its type and policy, a video by parts,
+  a download by its name, and a phone that goes away while one is read;
 - what a phone starts, with a stub CLI in a pty of the service's: a project put
   in the list and trusted, a session of it whose prompt is typed once and whose
   page comes to its link, the same form sent twice, a chat in a folder of its own,
@@ -46,6 +48,7 @@ Every port is one the kernel gave this run: other checks run on this machine at
 the same time.
 """
 
+import glob
 import json
 import os
 import re
@@ -101,7 +104,22 @@ def stage(session_id: str, project: str, prompt: str, minute: int) -> None:
 
 
 stage(PLAIN, NASTY, FIRST, 2)
+# What SECOND's agent sent: a report, a video longer than one part, an archive.
+MOVIE = os.urandom(5 * 1024 * 1024)
+SENT_FILES = {"a report.html": b"<script>1</script>", "clip.mp4": MOVIE, "é.zip": b"PK\0\1"}
+os.makedirs(f"{E2E}/files")
+for name, data in SENT_FILES.items():
+    with open(f"{E2E}/files/{name}", "wb") as fh:
+        fh.write(data)
 stage(SECOND, NASTY, "The second", 1)
+[sent_from] = glob.glob(f"{E2E}/projects/*/{SECOND}.jsonl")
+with open(sent_from, "a", encoding="utf-8") as fh:
+    call = {"type": "tool_use", "name": "SendUserFile", "id": "t",
+            "input": {"files": [f"{E2E}/files/{name}" for name in SENT_FILES]}}  # fmt: skip
+    fh.write(json.dumps({
+        "type": "assistant", "cwd": "/w", "sessionId": SECOND, "timestamp": "2026-12-01T09:01:01.000Z",
+        "message": {"role": "assistant", "content": [call]},
+    }) + "\n")  # fmt: skip
 stage(OTHER, "beta", "Of another project", 0)
 for number in range(31):
     stage(str(uuid.uuid4()), "many", f"Number {number:02d}", number)
@@ -160,7 +178,7 @@ import web_client  # noqa: E402
 from web_client import read_to_end  # noqa: E402
 
 from collins import webauth, webcert  # noqa: E402
-from collins.service import ptyserver, web  # noqa: E402
+from collins.service import ptyserver, web, webattachments  # noqa: E402
 
 LOOPBACK = "127.0.0.1"
 ANCHOR = f"{E2E}/web/{webcert.ANCHOR_FILE}"
@@ -428,6 +446,7 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
     quoted = f"<blockquote>{escape(FIRST)}</blockquote>"
     check("a session, its prompt text too", status == 200 and quoted in page, status)
     check("which leads back to its project", f'href="{nasty}"' in page)
+    check_attachments(service, phone)
     first, second = get("/p/many")[1], get("/p/many?page=2")[1]
     check("thirty to a page", (first.count('<li class="item'), second.count('<li class="item')) == (30, 1))
     check("the newest on the first", "Number 30" in first and "Number 00" in second)
@@ -445,6 +464,40 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
     phone.post("/logout", {"csrf": field}, page="/")
     check("unpaired again", phone.cookies == {} and service.status()["devices"] == [])
     time.sleep(1)  # the rate
+
+
+def check_attachments(service: Service, phone: web_client.Phone) -> None:
+    """Before `check_lists` unpairs the phone."""
+    path = f"/s/{SECOND}/attachments"
+    status, _headers, body = phone.get(path, page=f"/s/{SECOND}")
+    page = body.decode()
+    found = dict(re.findall(r'<li class="item"><a class="open" href="([^"?]+)[^>]*><span class="name">([^<]+)', page))
+    found = {name: href for href, name in found.items()}
+    check("a session's attachments", status == 200 and found.keys() == SENT_FILES.keys(), page)
+    if found.keys() != SENT_FILES.keys():
+        return
+    code, headers, body = phone.get(found["a report.html"])
+    check("a report is shown", (code, body) == (200, SENT_FILES["a report.html"]), code)
+    policy = headers.get_all("Content-Security-Policy")
+    check("in a sandbox", len(policy) == 1 and policy[0].endswith("sandbox allow-scripts"), policy)
+    code, headers, body = phone.get(found["clip.mp4"])
+    check("a video, whole", (code, body == MOVIE) == (200, True), code)
+    code, headers, body = phone.get(found["clip.mp4"], headers={"Range": "bytes=100-"})
+    said = headers.get("Content-Range")
+    check("or by a part of what is asked for", code == 206 and body == MOVIE[100 : 100 + webattachments.PART_MAX]
+          and said == f"bytes 100-{99 + len(body)}/{len(MOVIE)}", (code, said, len(body)))  # fmt: skip
+    code, headers, body = phone.get(found["é.zip"])
+    check("an archive is downloaded by its name", (code, body) == (200, SENT_FILES["é.zip"])
+          and headers["Content-Disposition"].endswith("filename*=UTF-8''%C3%A9.zip"), headers.items())  # fmt: skip
+    cookie = "; ".join(f"{name}={value}" for name, value in phone.cookies.items())
+    for _ in range(12):  # more than may be read at once: none is left counted
+        with phone.connect() as conn:
+            request = f"GET {found['clip.mp4']} HTTP/1.1\r\nHost: {phone.authority}\r\nCookie: {cookie}\r\n\r\n"
+            conn.sendall(request.encode())
+        time.sleep(0.06)
+    time.sleep(0.5)
+    code, _headers, body = phone.get(found["clip.mp4"])
+    check("phones that went away hold nothing up", (code, len(body)) == (200, len(MOVIE)), code)
 
 
 def check_starts(service: Service, phone: web_client.Phone) -> None:

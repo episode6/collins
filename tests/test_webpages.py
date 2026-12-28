@@ -495,9 +495,20 @@ def test_the_banner_when_remote_control_is_off():
         assert "Remote Control" not in text(word)
 
 
+def test_an_attachments_words_are_text():
+    row = {"ref": "0" * 32, "when": "1h ago", "size": 1_250_000, "state": "shown"}
+    rows = [{**row, "name": HOSTILE[0], "label": HOSTILE[1], "from": HOSTILE[0], "state": state}
+            for state in ("shown", "file", "large", "gone")]  # fmt: skip
+    page = webpages.render_attachments({"id": "s", "title": HOSTILE[1], "attachments": rows}, "en")
+    own = f"/s/s/attachments/{'0' * 32}"
+    saved = f"{own}?download=1"
+    assert Page(page).all("a", "href") == ["/s/s", own, saved, saved, saved]
+    assert HOSTILE[0] not in page and HOSTILE[1] not in page and page.count("1.2 MB") == 4
+
+
 def test_a_session_leads_back_to_its_group():
-    assert Page(webpages.render_session(one(name="a b"), "en")).all("a", "href") == ["/p/a%20b"]
-    assert Page(webpages.render_session(one(kind="fav", name=""), "en")).all("a", "href") == ["/favorites"]
+    assert Page(webpages.render_session(one(name="a b"), "en")).all("a", "href")[0] == "/p/a%20b"
+    assert Page(webpages.render_session(one(kind="fav", name=""), "en")).all("a", "href")[0] == "/favorites"
     assert "<blockquote>" not in webpages.render_session(one(preview=""), "en")
 
 
