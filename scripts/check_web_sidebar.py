@@ -55,6 +55,8 @@ BRIDGE = "0123456789abcdef"
 LINK = f"https://claude.ai/code/session_{BRIDGE}"
 WORK = f"{E2E}/w"
 IDS: dict[str, str] = {}
+PR = {"number": 55, "url": "https://github.com/o/r/pull/55", "repository": "o/r",
+      "title": "A PR", "state": "MERGED"}
 
 
 def stage(name: str, cwd: str, hour: int, active: int | None = None) -> None:
@@ -90,7 +92,8 @@ for path in (f"{E2E}/bin", f"{E2E}/config/collins"):
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
-    json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"}}, fh)
+    json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+               "session_prs": {IDS["oldest"]: [PR]}}, fh)
 
 # The stub CLI: on a resume it says it is under Remote Control, as the CLI
 # records it, and sits at its prompt.
@@ -177,7 +180,8 @@ def in_the_window(win) -> list:
 ROW = re.compile(
     # A group's row has its picture first, and its text in a span of its own.
     r'<li class="item(?: [a-z]+)*"><a class="open(?: pic)?" href="([^"]*)"[^>]*>(?:<img [^>]*>|<svg .*?</svg>)?(?:<span>)?'
-    r'<span class="name">(.*?)</span>'
+    # A session's pull requests are a mark before its title.
+    r'(?:<span class="titled"><svg .*?</svg>)?<span class="name">(.*?)</span>(?:</span>)?'
     r'<span class="facts"><span>(.*?)</span>(.*?)</span>(?:</span>)?</a>(.*?)</li>'
 )
 
@@ -290,12 +294,14 @@ def script():
     window = [row[1] for row in dict(in_the_window(win))["ALPHA"]]
     check("in the window's order, not above the others", [row[1] for row in here.values()] == window, here)
     check("which has it below", list(here) == [other, running], here)
+    check("whose row alone has a pull request's mark", page.count('class="pr-mark"') == 1, page)
     check("with a button for the form", "/p/alpha?new=1" in page and 'id="new"' not in page, page)
     check("which leads to it", 'id="new"' in phone.get("/p/alpha?new=1")[2].decode())
     check("and Resume for the one that does not run",
           f'action="/s/{other}/resume"' in here[other][4], here)  # fmt: skip
     check("the projects count it", "1 open" in rows_of(phone.get("/")[2].decode())[2][3])
     page = phone.get(f"/s/{running}")[2].decode()
+    check("which has its pull request", f'href="{PR["url"]}"' in page and "A PR" in page, page)
     check("and its own page has the link", f'href="{LINK}"' in page and "/resume" not in page, page)
 
 

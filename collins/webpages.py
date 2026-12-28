@@ -28,6 +28,7 @@ from .i18n import N_
 from .newchat import draft_label
 from .remotelink import RC_OFF, RC_OFF_MANAGED, RC_UNSET
 from .webauth import DEVICE_NAME_MAX
+from .webprmarks import OCTICONS
 
 ICON_PATH = "/static/icon-192.png"
 ICON_512_PATH = "/static/icon-512.png"
@@ -61,6 +62,8 @@ CSS = """\
   --line: #deddda; --accent: #1c71d8; --on-accent: #ffffff;
   --working: #1c71d8; --unread: #26803b; --waiting: #b35c00;
   --interrupted: #c01c28;
+  --pr-merged: #8250df; --pr-green: #1a7f37; --pr-red: #cf222e;
+  --pr-yellow: #bf8700; --pr-grey: #59636e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -68,6 +71,8 @@ CSS = """\
     --line: #46464b; --accent: #78aeed; --on-accent: #1d1d20;
     --working: #78aeed; --unread: #8ff0a4; --waiting: #ffbe6f;
     --interrupted: #ff938c;
+    --pr-merged: #a371f7; --pr-green: #3fb950; --pr-red: #f85149;
+    --pr-yellow: #d29922; --pr-grey: #9198a1;
   }
 }
 * { box-sizing: border-box; }
@@ -151,6 +156,15 @@ h1 .icon { margin-right: 0.6rem; vertical-align: -0.3rem; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   font-weight: 600; line-height: 1.3;
 }
+/* A pull request's mark, beside a session's title (which alone is dimmed when it
+   does not run) or in the list on its page. */
+.titled { display: flex; gap: 0.4rem; }
+.pr-mark { flex: none; width: 1.25rem; height: 1.25rem; }
+.pr-merged { fill: var(--pr-merged); }
+.pr-green { fill: var(--pr-green); }
+.pr-red { fill: var(--pr-red); }
+.pr-yellow { fill: var(--pr-yellow); }
+.pr-grey { fill: var(--pr-grey); }
 .facts { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-size: 0.875rem; color: var(--dim); }
 .chip { white-space: nowrap; }
 .chip svg { width: 0.5rem; height: 0.5rem; margin-right: 0.35rem; fill: currentColor; }
@@ -695,6 +709,64 @@ def _facts(lang: str, session: dict) -> str:
     return "".join(parts)
 
 
+# A pull request's mark is the window's (`prmenu`, which a test holds these to): what
+# it is, and on the corner how it stands. Each a drawing of `OCTICONS` and its color.
+PR_STATES = {
+    "MERGED": ("git-merge", "pr-merged"),
+    "OPEN": ("git-pull-request", "pr-green"),
+    "DRAFT": ("git-pull-request-draft", "pr-grey"),
+    "CLOSED": ("git-pull-request-closed", "pr-red"),
+}
+PR_STATE_UNKNOWN = ("git-pull-request", "pr-grey")
+PR_BADGES = {
+    "failed": ("x-circle-fill", "pr-red"),
+    "conflict": ("x-circle-fill", "pr-red"),
+    "pending": ("circle-fill", "pr-yellow"),
+    "unresolved": ("alert-fill", "pr-yellow"),
+    "passed": ("check-circle-fill", "pr-green"),
+}
+
+
+def _pr_mark(state: str | None, badge: str | None, label: str = "") -> str:
+    """The mark, in a square of 20: the state's drawing is 16, in the top right
+    corner with a badge of 10 in the bottom left one, or in the middle with none.
+    *label* (markup) is what it says to who cannot see it; "" where the text beside
+    it does."""
+
+    def drawn(icon: tuple[str, str], x: int, y: int, side: int) -> str:
+        size, path = OCTICONS[icon[0]]
+        scale = "" if size == side else f" scale({side / size:.4g})"
+        return f'<path class="{icon[1]}" transform="translate({x} {y}){scale}" d="{path}"/>'
+
+    corner = PR_BADGES.get(badge or "")
+    base = PR_STATES.get(state or "", PR_STATE_UNKNOWN)
+    parts = drawn(base, 4, 0, 16) + drawn(corner, 0, 10, 10) if corner else drawn(base, 2, 2, 16)
+    said = f'role="img" aria-label="{label}"' if label else 'aria-hidden="true"'
+    return f'<svg class="pr-mark" viewBox="0 0 20 20" {said}>{parts}</svg>'
+
+
+def _session_mark(lang: str, session: dict) -> str:
+    """The one mark of a session's pull requests, "" with none."""
+    if not session["prs"]:
+        return ""
+    each = [" ".join([pr["slug"], *(said(lang, one) for one in pr["standing"])]) for pr in session["prs"]]
+    return _pr_mark(session["pr_state"], session["pr_badge"], _h(", ".join(each)))
+
+
+def _pull_requests(lang: str, prs: list[dict]) -> list[str]:
+    """A session's pull requests, each a link to its page on GitHub."""
+    if not prs:
+        return []
+    items = []
+    for pr in prs:
+        title = _h(pr["title"]) or _t(lang, N_("Pull request"))
+        checks = ", ".join(said(lang, one) for one in pr["checks"])
+        facts = [pr["slug"], *(said(lang, one) for one in pr["standing"]), *([checks] if checks else [])]
+        spans = "".join(f"<span>{_h(fact)}</span>" for fact in facts)
+        items.append(_item(pr["url"], title, spans, away=True, icon=_pr_mark(pr["state"], pr["badge"])))
+    return [f"<h2>{_t(lang, N_('Pull requests'))}</h2>", _list(items)]
+
+
 def _action(lang: str, session: dict, csrf: str) -> str:
     """What can be done with a session: its link, or Resume, or nothing."""
     if session["link"]:
@@ -719,19 +791,21 @@ def _item(
     away: bool = False,
     icon: str = "",
     look: str = "",
+    mark: str = "",
 ) -> str:
     """A row of a list; all of it is markup but *href*. *icon* is the picture
-    before its text, and *look* how its card is drawn (`_look`)."""
+    before its text, *mark* the one beside its name, and *look* how its card is
+    drawn (`_look`)."""
+    name = f'<span class="name">{name}</span>'
+    if mark:
+        name = f'<span class="titled">{mark}{name}</span>'
     row = f'<li class="item{f" {look}" if look else ""}">'
-    text = f'<span class="name">{name}</span><span class="facts">{facts}</span>'
+    text = f'{name}<span class="facts">{facts}</span>'
     if icon:
         opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}>'
         return f'{row}{opened}{icon}<span>{text}</span></a>{action}</li>'
     opened = f'<a class="open" href="{_h(href)}"{AWAY if away else ""}>'
-    return (
-        f'{row}{opened}<span class="name">{name}</span>'
-        f'<span class="facts">{facts}</span></a>{action}</li>'
-    )
+    return f"{row}{opened}{text}</a>{action}</li>"
 
 
 def _list(items: list[str]) -> str:
@@ -760,7 +834,8 @@ def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
         else:
             action = _action(lang, session, csrf)
         title, facts = _h(session["title"]), _facts(lang, session)
-        items.append(_item(link or own, title, facts, action, bool(link), look=_look(session)))
+        look, mark = _look(session), _session_mark(lang, session)
+        items.append(_item(link or own, title, facts, action, bool(link), look=look, mark=mark))
     return _list(items)
 
 
@@ -1025,8 +1100,10 @@ def render_group(model: dict, lang: str) -> str:
 def render_session(model: dict, lang: str) -> str:
     """One session. *model*: `csrf`, the `group` its page leads back to (`kind`
     and `name`) and the `session`: `id`, `title`, `subtitle`, `preview`, the
-    flags `running`, `busy`, `unread`, `waiting` and `interrupted`, its `link` ("" for none)
-    and whether it is `resumable`."""
+    flags `running`, `busy`, `unread`, `waiting` and `interrupted`, its `link` ("" for none),
+    whether it is `resumable`, its pull requests `prs` (each a `url`, `slug`, `title`,
+    `state`, `badge`, and what is `standing` and its `checks`, msgids with their args)
+    and the one mark a row has for them, `pr_state` and `pr_badge`."""
     session, group = model["session"], model["group"]
     parts = [f'<p class="facts">{_facts(lang, session)}</p>']
     if session["preview"]:
@@ -1035,6 +1112,7 @@ def render_session(model: dict, lang: str) -> str:
         text = N_("It has no Remote Control link, so the Claude app cannot open it.")
         parts.append(f'<p class="dim">{_t(lang, text)}</p>')
     parts.append(_action(lang, session, model["csrf"]))
+    parts += _pull_requests(lang, session["prs"])
     back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
     return _page_named(lang, _h(session["title"]), "\n".join(parts), back)
 

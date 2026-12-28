@@ -2394,7 +2394,11 @@ opening the page does not use it up: the button does.
 - **A session at work** has the sidebar's barber pole down the edge of its row, and
   so does the row of a project with one in it, which says *Working* too. The stripes stand still on a phone
   set to reduce motion.
-- **A session**: its title, the beginning of its first prompt and its state.
+- **A session with pull requests** has the sidebar's mark before its title: one for
+  all of them, saying what they are and what needs you.
+- **A session**: its title, the beginning of its first prompt, its state, and every
+  pull request linked to it, oldest first, each with its mark, state and checks. A tap opens one on GitHub.
+  The status is the last one Collins fetched; loading a page doesn't ask GitHub.
 
 A page is as it was when it loaded, the barber poles included: reload it to see what
 changed.

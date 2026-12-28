@@ -13,13 +13,16 @@ which *Show archived sessions* draws in the window and never here.
 
 A session is read as a client is told of it, off `StoreFeed.item_fields`. No
 file is read but a running session's transcript, for its link, by the
-`LinkCache` that bounds it; the caller says which sessions are on the page.
+`LinkCache` that bounds it; the caller says which sessions are on the page. Its
+pull requests are the hub's (`PrStore.prs`), as the sidebar's mark has them: what is
+known by then, and nothing here asks GitHub.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
+from .. import prstatus
 from ..models import CHATS_GROUP, FAV_GROUP
 from ..remotelink import LinkCache
 from ..sessions import worktree_project_root
@@ -107,7 +110,7 @@ def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
         "page": at,
         "pages": pages,
         "running": any(_runs(fields) for _one, fields in sessions),
-        "sessions": [_session(*row, links) for row in sessions[(at - 1) * PAGE : at * PAGE]],
+        "sessions": [_session(feed, *row, links) for row in sessions[(at - 1) * PAGE : at * PAGE]],
     }
 
 
@@ -120,7 +123,8 @@ def session(feed, session_id: str, links: LinkCache) -> dict | None:
         return None
     item = feed.store.get_item(session_id)
     kind, name = item.group_key if item is not None else ("proj", found.project_name)
-    return {"group": {"kind": kind, "name": name}, "session": _session(found, feed.item_fields(found), links)}
+    fields = feed.item_fields(found)
+    return {"group": {"kind": kind, "name": name}, "session": _session(feed, found, fields, links)}
 
 
 def _runs(fields: dict) -> bool:
@@ -129,8 +133,21 @@ def _runs(fields: dict) -> bool:
     return fields["running"] or bool(fields["background"])
 
 
-def _session(session, fields: dict, links: LinkCache) -> dict:
+def _pull_request(pr: prstatus.PullRequest) -> dict:
+    return {
+        "url": pr.url,
+        "slug": pr.slug,
+        "title": pr.title or "",
+        "state": pr.state,
+        "badge": pr.badge,
+        "standing": prstatus.standing(pr),
+        "checks": prstatus.check_counts(pr),
+    }
+
+
+def _session(feed, session, fields: dict, links: LinkCache) -> dict:
     runs = _runs(fields)
+    prs = feed.store.pr_store.prs(session.session_id)
     return {
         "id": session.session_id,
         "title": fields["display_name"],
@@ -146,4 +163,8 @@ def _session(session, fields: dict, links: LinkCache) -> dict:
         "link": links.link(session.jsonl_path) if fields["running"] else "",
         # Not one the sidebar greys out, either: it is on its way elsewhere.
         "resumable": not (runs or fields["syncing"] or fields["backgrounding"]),
+        # All of them, the oldest first, and the one mark the sidebar makes of them.
+        "prs": [_pull_request(pr) for pr in prs],
+        "pr_state": prstatus.combined_state(prs),
+        "pr_badge": prstatus.combined_badge(prs),
     }

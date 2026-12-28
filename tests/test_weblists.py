@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from collins import chats, claudemodels, remotelink
+from collins import chats, claudemodels, prstatus, remotelink
 from collins.models import CHATS_GROUP, FAV_GROUP
 from collins.service import weblists
 from collins.service.storefeed import StoreFeed
@@ -234,6 +234,9 @@ def test_a_session_as_a_client_is_told_of_it(staged):
         "interrupted": False,
         "link": "",
         "resumable": True,
+        "prs": [],
+        "pr_state": None,
+        "pr_badge": None,
     }
     assert links.asked == []  # it is not running
     staged.store.rename(session_id, "Another name")
@@ -247,6 +250,34 @@ def test_a_session_as_a_client_is_told_of_it(staged):
     now = weblists.session(staged, session_id, links)["session"]
     assert (now["waiting"], now["interrupted"]) == (False, True)
     assert (now["link"], now["resumable"]) == (LINK, False)
+
+
+def test_a_sessions_pull_requests_are_the_hubs(staged, monkeypatch):
+    """Every one, the oldest first, with the mark the sidebar makes of them, and
+    nothing asked of GitHub for a page."""
+    monkeypatch.setattr(prstatus, "_schedule", lambda url: pytest.fail(url))
+    staged.stage(("one", "/w/alpha"), ("two", "/w/alpha"))
+    url = "https://github.com/o/r/pull/"
+    records = [
+        {"number": 1, "url": f"{url}1", "repository": "o/r", "title": "First", "state": "MERGED"},
+        {"number": 2, "url": f"{url}2", "state": "OPEN", "checks": {"passed": 2, "failed": 1}},
+    ]
+    staged.store.pr_store.set_records(staged.ids["one"], records)
+    found = weblists.session(staged, staged.ids["one"], Links())["session"]
+    assert found["prs"] == [
+        {
+            "url": f"{url}1", "slug": "o/r#1", "title": "First", "state": "MERGED", "badge": None,
+            "standing": [("Merged pull request", {})], "checks": [],
+        },
+        {
+            "url": f"{url}2", "slug": "#2", "title": "", "state": "OPEN", "badge": "failed",
+            "standing": [("Open pull request", {})],
+            "checks": [("{n} passed", {"n": 2}), ("{n} failed", {"n": 1})],
+        },
+    ]  # fmt: skip
+    assert (found["pr_state"], found["pr_badge"]) == ("OPEN", "failed")
+    rows = weblists.group(staged, ("proj", "alpha"), "", Links())["sessions"]
+    assert [len(row["prs"]) for row in rows] == [2, 0]
 
 
 def test_work_is_said_of_what_runs_alone(staged):

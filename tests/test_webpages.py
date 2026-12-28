@@ -5,6 +5,7 @@ dicts in, HTML out. Every title, preview, project and path in them is somebody
 else's text. The certificate's and the pairing pages are in
 tests/test_web_routes.py."""
 
+import ast
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -12,7 +13,8 @@ from urllib.parse import unquote
 
 import pytest
 
-from collins import i18n, webpages
+from collins import i18n, prstatus, webpages
+from collins.webprmarks import OCTICONS
 
 DRAFT = "draft-0123456789abcdef"
 ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -63,6 +65,22 @@ def session(**kw):
         "interrupted": False,
         "link": "",
         "resumable": True,
+        "prs": [],
+        "pr_state": None,
+        "pr_badge": None,
+        **kw,
+    }
+
+
+def a_pr(number=55, **kw):
+    return {
+        "url": f"https://github.com/o/r/pull/{number}",
+        "slug": f"o/r#{number}",
+        "title": "Add the thing",
+        "state": "OPEN",
+        "badge": "failed",
+        "standing": [("Open pull request", {})],
+        "checks": [("{n} passed", {"n": 3}), ("{n} failed", {"n": 1})],
         **kw,
     }
 
@@ -165,6 +183,7 @@ def test_somebody_elses_text_is_text(text):
             ),
             "en",
         ),
+        "a row's mark": webpages.render_group(a_group(session(title=text, prs=[a_pr(slug=text)])), "en"),
         "drafts": webpages.render_group(
             a_group(name=text, drafts=[{"id": DRAFT, "text": text}], form=a_form(unsaved=(text, {}))), "en"
         ),
@@ -257,6 +276,66 @@ def chips(html):
 def test_the_chips(flags, seen):
     assert chips(webpages.render_group(a_group(session(**flags)), "en")) == seen
     assert chips(webpages.render_session(one(**flags), "en")) == seen
+
+
+def test_a_row_has_one_mark_for_its_pull_requests():
+    prs = [a_pr(54, state="MERGED", standing=[("Merged pull request", {})]), a_pr(55)]
+    marked = session(prs=prs, pr_state="OPEN", pr_badge="failed")
+    html = webpages.render_group(a_group(marked, session()), "en")
+    [mark] = re.findall(r'<span class="titled">(<svg class="pr-mark".*?</svg>)<span class="name">', html)
+    assert re.findall(r'<path class="([^"]*)"', mark) == ["pr-green", "pr-red"]
+    assert 'aria-label="o/r#54 Merged pull request, o/r#55 Open pull request"' in mark
+    assert "github.com" not in html  # its page has the links
+    unknown = webpages.render_group(a_group(session(prs=[a_pr()])), "en")
+    assert re.findall(r'<path class="([^"]*)"', unknown) == ["pr-grey"]
+
+
+def test_a_sessions_page_links_to_every_pull_request():
+    html = webpages.render_session(one(prs=[a_pr(54), a_pr(55, title="", checks=[], badge=None)]), "en")
+    page = Page(html)
+    away = [attrs for tag, attrs in page.tags if tag == "a" and attrs["href"].startswith("http")]
+    assert [one["href"] for one in away] == [a_pr(54)["url"], a_pr(55)["url"]]
+    assert all(one["target"] == "_blank" and "noopener" in one["rel"] for one in away)
+    for text in ("Pull requests", "Add the thing", "o/r#54", "3 passed, 1 failed", "Pull request", "o/r#55"):
+        assert f">{text}<" in html
+    assert "Pull requests" not in webpages.render_session(one(), "en")
+    hostile = Page(webpages.render_session(one(prs=[a_pr(title=HOSTILE[1], slug=HOSTILE[0])]), "en"))
+    assert HOSTILE[1] in hostile.text and HOSTILE[0] in hostile.text
+    assert not hostile.all("img", "src") and not hostile.all("script", "src")
+
+
+def test_the_marks_are_the_windows():
+    """The same drawings, in the same colors."""
+    here = Path(webpages.__file__).parent
+    icons = here.parent / "data/icons/hicolor/scalable/actions"
+    for name, (size, path) in OCTICONS.items():
+        svg = (icons / f"{name}-symbolic.svg").read_text(encoding="utf-8")
+        assert f'viewBox="0 0 {size} {size}"' in svg and re.findall(r'<path d="([^"]*)"', svg) == [path], name
+    tree = ast.parse((here / "prmenu.py").read_text(encoding="utf-8"))
+    tables = {
+        node.targets[0].id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+    }
+    shades = ast.literal_eval(tables["MARK_COLORS"])
+    classes = ast.literal_eval(tables["MARK_CLASS_COLORS"])
+    badges = {
+        getattr(prstatus, key.id): ast.literal_eval(value)
+        for key, value in zip(tables["_BADGE_ICONS"].keys, tables["_BADGE_ICONS"].values, strict=True)
+    }
+    states = {**ast.literal_eval(tables["_BASE_ICONS"]), None: ast.literal_eval(tables["_BASE_FALLBACK"])}
+    light, dark = webpages.CSS.split("@media (prefers-color-scheme: dark)")
+    for ours, theirs in (
+        ({**webpages.PR_STATES, None: webpages.PR_STATE_UNKNOWN}, states),
+        (webpages.PR_BADGES, badges),
+    ):
+        assert ours.keys() == theirs.keys()
+        for key, (icon, color) in ours.items():
+            name, css_class = theirs[key]
+            assert name == f"{icon}-symbolic", key
+            assert f".{color} {{ fill: var(--{color}); }}" in webpages.CSS
+            for css, is_dark in ((light, False), (dark, True)):
+                assert f"--{color}: {shades[is_dark][classes[css_class]]};" in css, (key, is_dark)
 
 
 def test_work_wears_the_barber_pole():

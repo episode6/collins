@@ -77,7 +77,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .gitinfo import current_branch
-from .i18n import _
+from .i18n import N_, _
 
 log = logging.getLogger(__name__)
 
@@ -392,13 +392,38 @@ def state_text(state: str) -> str:
     Spelled out rather than a bare "Open"/"Draft": the sidebar already
     translates "Open" as a verb, and one msgid can't be both.
     """
-    known = {
-        "OPEN": _("Open pull request"),
-        "DRAFT": _("Draft pull request"),
-        "MERGED": _("Merged pull request"),
-        "CLOSED": _("Closed pull request"),
-    }
-    return known.get(state, state)
+    return _(_STATE_MSGIDS[state]) if state in _STATE_MSGIDS else state
+
+
+_STATE_MSGIDS = {
+    "OPEN": N_("Open pull request"),
+    "DRAFT": N_("Draft pull request"),
+    "MERGED": N_("Merged pull request"),
+    "CLOSED": N_("Closed pull request"),
+}
+
+
+def standing(pr: PullRequest) -> list[tuple[str, dict]]:
+    """What the PR is and what stands in its way, each a msgid and its args: for
+    `describe`, and for a page whose reader has a language of their own."""
+    said = [_STATE_MSGIDS.get(pr.state, pr.state)] if pr.state else []
+    if pr.conflicting:
+        said.append(N_("Has merge conflicts"))
+    if pr.auto_merging:
+        said.append(N_("Merging when checks pass"))
+    if pr.awaiting_reply:
+        said.append(N_("Has unresolved comments"))
+    return [(msgid, {}) for msgid in said]
+
+
+def check_counts(pr: PullRequest) -> list[tuple[str, dict]]:
+    """How its checks are doing, as `standing` has it; a count of none is left out."""
+    counts = (
+        (N_("{n} passed"), pr.passed),
+        (N_("{n} failed"), pr.failed),
+        (N_("{n} pending"), pr.pending),
+    )
+    return [(msgid, {"n": n}) for msgid, n in counts if n]
 
 
 def menu_name(pr: PullRequest) -> str:
@@ -422,20 +447,8 @@ def describe(pr: PullRequest) -> str:
     """
     parts = [pr.title] if pr.title else []
     parts.append(pr.slug)
-    if pr.state:
-        parts.append(state_text(pr.state))
-    if pr.conflicting:
-        parts.append(_("Has merge conflicts"))
-    if pr.auto_merging:
-        parts.append(_("Merging when checks pass"))
-    if pr.awaiting_reply:
-        parts.append(_("Has unresolved comments"))
-    checks = [
-        _("{n} passed").format(n=pr.passed) if pr.passed else None,
-        _("{n} failed").format(n=pr.failed) if pr.failed else None,
-        _("{n} pending").format(n=pr.pending) if pr.pending else None,
-    ]
-    running = ", ".join(part for part in checks if part)
+    parts += [_(msgid) for msgid, _args in standing(pr)]
+    running = ", ".join(_(msgid).format(**args) for msgid, args in check_counts(pr))
     if running:
         parts.append(running)
     return " · ".join(parts)
