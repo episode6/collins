@@ -408,6 +408,9 @@ downloads of each version, see the
   merges such a write. That part needs a `collins-service` of this version, so
   after an upgrade it starts with the service's next restart.
 
+- **Pull request pages stay together.** With one open in a session's panels,
+  the next opens as a tab beside it, by itself or by a click, instead of
+  taking a column of its own on a wide screen.
 - **A pull request page comes back at once.** Switching to another session
   and back loaded the PR page from nothing each time. Collins now keeps what
   each page last read and shows it straight away, reading it again in the

@@ -982,8 +982,13 @@ class PanelDock(Adw.Bin):
         give them up. Once the free width is gone the next page joins as
         before, so the dock still can't be shredded into slivers.
 
+        A page that sets `joins_own_kind` (the PR page) asks neither
+        question while another of its kind is docked: it opens as a tab in
+        that one's strip, whichever side of the terminal it is on and
+        however much width there is to spare (see `_strip_of_kind`).
+
         A right-docked *home* strip is one of the strips this steps past,
-        deliberately: with the room to spare, a pull request opens beside
+        deliberately: with the room to spare, the first pull request opens beside
         the shells rather than in their tab row, and the shells' panel is
         left exactly as it was — the new column comes out of the terminal's
         branch, so the home divider (`_home_rec`, the split *separating*
@@ -993,10 +998,14 @@ class PanelDock(Adw.Bin):
             side = "right"
         root = None if focus else self.get_root()
         keep = root.get_focus() if root is not None else None
-        strip = self._strip_past_terminal("h" if side == "right" else "v")
-        minimum = int(getattr(widget, "column_floor", 0) or 0)
-        if strip is not None and side == "right" and self._split_is_free(minimum=minimum):
-            strip = None
+        strip = None
+        if getattr(widget, "joins_own_kind", False):
+            strip = self._strip_of_kind(widget.page_kind)
+        if strip is None:
+            strip = self._strip_past_terminal("h" if side == "right" else "v")
+            minimum = int(getattr(widget, "column_floor", 0) or 0)
+            if strip is not None and side == "right" and self._split_is_free(minimum=minimum):
+                strip = None
         split = None
         if strip is None:
             strip = self._new_strip()
@@ -1115,6 +1124,23 @@ class PanelDock(Adw.Bin):
         strips: the terminal itself is in the near branch of any split the
         walk answers from."""
         return self._tree.first_beyond(self._terminal, orientation)
+
+    def _strip_of_kind(self, kind: str):
+        """The strip a page of *kind* joins when one is docked already, or
+        None: the strip of the last-touched panel page if that is of the
+        kind, else the first strip holding one, a strip on screen before a
+        hidden one."""
+        strips = [
+            strip
+            for strip in self.strips()
+            if any(getattr(page, "page_kind", None) == kind for page in strip.pages())
+        ]
+        recent = self._recent
+        if getattr(recent, "page_kind", None) == kind:
+            strip = self._strip_of(recent)
+            if strip is not None and strip.get_visible():
+                return strip
+        return next((strip for strip in strips if strip.get_visible()), next(iter(strips), None))
 
     # -- shells across strips ----------------------------------------------
 
