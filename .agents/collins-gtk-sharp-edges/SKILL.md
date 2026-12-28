@@ -380,10 +380,13 @@ Feature-specific traps live in the feature skills; these are the general ones.
   dragged off: one reference to the child stayed behind every time (counted in
   `g_object_ref`: taken inside `gtk_widget_unparent`, where the window notes what
   the focus went with, and in the moves that were freed given back by the next
-  `set_focus`). **The page of an `Adw.TabView` is such a child**: transferred to
-  another window's view, or closed while it is the one shown, with the keyboard in
-  it, it leaves the focused widget behind for good (any widget; a dozen lines with
-  a button do it). `MainWindow._take_keyboard_from` puts the focus on None first.
+  `set_focus`).
+- **libadwaita keeps the child of an `Adw.TabView` page that left with the window's
+  focus in it** (1.9.1): transferred to another tab view, or closed while it is the
+  selected page, one reference stays for good (`vtemove.py` in the spec's assets, with a
+  plain button; the same button taken out of a plain box is freed). The focus put on
+  None **first** frees it; after is too late. `MainWindow._take_keyboard_from` does it,
+  and never before a close that may be called off.
 - **A raised exception that a frame of its own traceback still names is a
   cycle**: `raise value` where `value` is a local. Every widget whose method is on
   that stack, or holds one that is, waits for the collector. Drop the local in a

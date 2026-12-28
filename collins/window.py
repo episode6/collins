@@ -88,6 +88,7 @@ from .keybindingsdialog import KeyboardBindingsDialog
 from .licenses import legal_sections
 from .models import SessionItem
 from .notifycenter import Notification, NotificationCenter, sound_display_name
+from .panelstrip import holds_focus
 from .prefs import PreferencesDialog
 from .providers import SessionOptions, get_provider
 from .prstatus import from_records, newest_title
@@ -6705,12 +6706,13 @@ class MainWindow(Adw.ApplicationWindow):
         target._adopt_page(page, carried, pop_out_editor=popped_out)
 
     def _take_keyboard_from(self, page: Adw.TabPage) -> None:
-        """*page* is about to leave the window: GTK 4.22 keeps a widget for
-        good that is taken out with the window's focus in it, here the
-        terminal with its scrollback. The page that comes forward gets the
-        keyboard as every page does (`_focus_terminal_soon`)."""
-        focus = self.get_focus()
-        if focus is not None and focus.is_ancestor(page.get_child()):
+        """*page* is about to leave its tab view: libadwaita's (1.9.1) keeps
+        for good the child of a page that was transferred, or closed as the
+        selected one, with the window's focus in it, here the tab with its
+        terminal's scrollback. Never before a close that may be called off. The
+        page that comes forward gets the keyboard as every page does
+        (`_focus_terminal_soon`)."""
+        if holds_focus(page.get_child()):
             self.set_focus(None)
 
     def _adopt_page(

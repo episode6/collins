@@ -292,7 +292,7 @@ class PanelDock(Adw.Bin):
         overlay.add_overlay(self._max_pane)
 
     @property
-    def _max_host(self) -> Gtk.Overlay:
+    def _max_host(self) -> Gtk.Overlay | None:
         return self._max_host_ref()
 
     def set_page_factory(self, factory) -> None:
@@ -1652,8 +1652,8 @@ class PanelDock(Adw.Bin):
         rec = self._max
         if rec is None or self._refocusing:
             return
-        focus = root.get_focus()
-        behind = self._max_host.get_child()
+        focus, host = root.get_focus(), self._max_host
+        behind = host.get_child() if host is not None else None
         if focus is None or behind is None:
             return
         if focus is not behind and not focus.is_ancestor(behind):
