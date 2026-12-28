@@ -16,7 +16,8 @@ there is nothing to thumbnail in a zip. Clicking a picture opens the
 lightbox it came out of, with the caption the agent gave it; clicking a
 file opens it in the desktop's default app. Right-clicking offers either to
 another app, to the file manager, or to the clipboard, and can strike a row
-off the list.
+off the list. In a window that is not on the service's machine each row has a
+save button beside it: the file is over there, and this is how it gets here.
 
 Host-agnostic like `ComposerView`, and for the same reason: the one live
 view is raised over the terminal or docked as a panel tab (`AttachmentsPage`,
@@ -47,6 +48,9 @@ reason someone opened the panel.
 from __future__ import annotations
 
 import os
+import shutil
+import threading
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -57,7 +61,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import apilink, blobcache, contextmenu, editorfiles, pictures, scrolling, weakly  # noqa: E402
-from .attachrecords import Attachment  # noqa: E402
+from .attachrecords import Attachment, save_name  # noqa: E402
 from .i18n import _  # noqa: E402
 
 # How wide the panel rides over the terminal. Wide enough that a screenshot
@@ -87,6 +91,7 @@ class AttachmentsView(Gtk.Box):
     handler (see `open`). *forget(key)* drops a
     record from the session's list, and *notify(message)* is where the
     things that can only be said in words go (the terminal's feed_message).
+    *toast(message)* says a saved file has landed.
     """
 
     __gsignals__ = {
@@ -102,6 +107,7 @@ class AttachmentsView(Gtk.Box):
         forget: Callable[[str], None],
         notify: Callable[[str], None],
         session_key: Callable[[], str] = lambda: "",
+        toast: Callable[[str], None] = lambda _message: None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("attachments-panel")
@@ -109,6 +115,7 @@ class AttachmentsView(Gtk.Box):
         self.session_key = session_key
         self._forget = forget
         self._notify = notify
+        self._toast = toast
         self._records: dict[str, Attachment] = {}
         self._rows: dict[str, _Row] = {}
         # Rows built but not yet decoded, oldest first, and the idle that
@@ -228,11 +235,13 @@ class AttachmentsView(Gtk.Box):
 
     def focus_list(self) -> None:
         """Put the keyboard on the newest picture — the last row, since this
-        list runs oldest-first. A row is a button, so that is one Enter from
-        the lightbox and one Shift+Tab from the picture before it. An empty
-        list has only its scroller to offer."""
+        list runs oldest-first: on its face, one Enter from the lightbox.
+        An empty list has only its scroller to offer."""
         row = self._list.get_last_child()
-        (row if row is not None else self._scroller).grab_focus()
+        if isinstance(row, _Row):
+            row.focus_face()
+        else:
+            self._scroller.grab_focus()
 
     def has_focus_within(self) -> bool:
         root = self.get_root()
@@ -258,7 +267,7 @@ class AttachmentsView(Gtk.Box):
         for key in [key for key in self._rows if key not in self._records]:
             row = self._rows.pop(key)
             if key == self._menu_key and self._menu_ref is not None:
-                contextmenu.close(self._menu_ref())  # it sits on the list, not on the row
+                contextmenu.close(self._menu_ref())  # its place is going
             self._list.remove(row)
         fresh: list[_Row] = []
         previous: _Row | None = None
@@ -414,7 +423,6 @@ class AttachmentsView(Gtk.Box):
         serve, or that is gone, is said out loud. Only a picture or a
         document goes to an app at all (`blobcache.hands_to_an_app`,
         PR-3.0 item 6): anything else is said out loud, and not fetched."""
-        session = self.session_key()
         if not _copy_may_open(one):
             self._notify(_not_a_document(one))
             return
@@ -423,12 +431,7 @@ class AttachmentsView(Gtk.Box):
             if self.get_root() is None:
                 return  # the panel went away while the fetch ran
             if path is None:
-                words = (
-                    _("couldn't download that image: {reason}")
-                    if one.kind == "image"
-                    else _("couldn't fetch that file: {reason}")
-                )
-                self._notify(words.format(reason=error or one.key))
+                self._notify(_not_fetched(one, error))
                 return
             if not blobcache.hands_to_an_app(path):
                 # A web image of a type the copy's name could not say
@@ -437,13 +440,19 @@ class AttachmentsView(Gtk.Box):
                 return
             then(self, str(path))
 
-        landed = weakly.fn(self, fetched)
+        self._fetch_copy(one, self.session_key(), weakly.fn(self, fetched))
 
-        # A fresh ask every time, as the lightbox and the editor's image page
-        # make: `pictures.fetch` answers from its table otherwise, so a file
-        # rewritten on the service would open as it was, and one refusal (a
-        # click before the service's scan had the record) would stand for
-        # the app's run. The blob's tag makes an unchanged file a 304.
+    def _fetch_copy(
+        self, one: Attachment, session: str, landed: Callable[[Path | None, str | None], None]
+    ) -> None:
+        """Fetch *one* into this device's blob cache and hand *landed* the
+        copy, or why there is none.
+
+        A fresh ask every time, as the lightbox and the editor's image page
+        make: `pictures.fetch` answers from its table otherwise, so a file
+        rewritten on the service would open as it was, and one refusal (a
+        click before the service's scan had the record) would stand for
+        the app's run. The blob's tag makes an unchanged file a 304."""
         pictures.forget(one.key)
         if one.kind == "image":
             pictures.fetch(one.key, landed, session=session)
@@ -451,6 +460,54 @@ class AttachmentsView(Gtk.Box):
             pictures.fetch(
                 one.key, landed, fetcher=lambda: blobcache.fetch_file(one.key, session), session=session
             )
+
+    # -- saving ----------------------------------------------------------------
+
+    def save(self, one: Attachment, copy_suffix: str = "") -> None:
+        """A row's save button: ask where on this device *one* goes, then
+        download it there. Any kind of file, unlike Open With…: nothing is
+        run or opened, and the person has named the place. *copy_suffix* is
+        the type its preview turned out to be, for a web image whose address
+        has none."""
+        dialog = Gtk.FileDialog(title=_("Save attachment"), initial_name=save_name(one, copy_suffix))
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+
+        # Read now: the tab, which knows it, can go while the chooser is up.
+        session = self.session_key()
+
+        # Kept until the chooser answers, and `_save_to` until the file is
+        # written: a download the person asked for outlives a closed panel.
+        def picked(dialog: Gtk.FileDialog, result) -> None:
+            try:
+                dest = dialog.save_finish(result).get_path()
+            except GLib.Error:
+                return  # cancelled
+            if dest is None:
+                self._notify(_("couldn't save that file: that place isn't a folder on this computer"))
+                return
+            self._save_to(one, session, dest)
+
+        dialog.save(parent, None, weakly.landing(picked))
+
+    def _save_to(self, one: Attachment, session: str, dest: str) -> None:
+        """Fetch *one* and write it at *dest*, a path of this device's."""
+
+        def written(error: str | None) -> bool:
+            if error is None:
+                self._toast(_("Saved {name}").format(name=os.path.basename(dest)))
+            else:
+                self._notify(_("couldn't save that file: {reason}").format(reason=error))
+            return GLib.SOURCE_REMOVE
+
+        def fetched(path: Path | None, error: str | None) -> None:
+            if path is None:
+                self._notify(_not_fetched(one, error))
+                return
+            args = (path, dest, weakly.landing(written))
+            threading.Thread(target=_write_copy, args=args, name="attachment-save", daemon=True).start()
+
+        self._fetch_copy(one, session, weakly.landing(fetched))
 
     def _with_local_file(self, one: Attachment, then: Callable[[AttachmentsView, str], None]) -> None:
         """Hand *then* a real file for *one*, downloading it if it is remote.
@@ -556,23 +613,26 @@ class AttachmentsView(Gtk.Box):
         self._forget(target.get_string())
 
 
-class _Row(Gtk.Button):
+class _Row(Gtk.Box):
     """One attachment in the list: a preview with its one-line label under
     it, or — for a file that isn't a picture — a file-type icon beside the
     bare file name, with the path kept for the tooltip.
 
-    A button, not a box with a click controller: this is the panel's whole
-    interaction, and a button is what gets the focus ring, the keyboard
-    activation and the hover feedback for free. The right-click gesture sits
-    beside its own — GtkButton only ever claims the primary one.
+    The face is a button, not a box with a click controller: a button is
+    what gets the focus ring, the keyboard activation and the hover feedback
+    for free. The right-click gesture is the whole row's — GtkButton only
+    ever claims the primary one. Beside the face, in a window that is not on
+    the service's machine, is the button that saves the file to this one.
     """
 
     __gtype_name__ = "CollinsAttachmentRow"
 
     def __init__(self, one: Attachment, view: AttachmentsView) -> None:
-        super().__init__()
-        self.add_css_class("flat")
-        self.add_css_class("attachment-row")
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._face = Gtk.Button(hexpand=True)
+        self._face.add_css_class("flat")
+        self._face.add_css_class("attachment-row")
+        self._copy_suffix = ""  # the preview's, once it has landed
         self._view_ref = weakly.ref(view)
         self._one = one
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -593,14 +653,25 @@ class _Row(Gtk.Button):
         self._label.set_ellipsize(Pango.EllipsizeMode.END)
         self._label.add_css_class("attachment-caption")
         box.append(self._label)
-        self.set_child(box)
+        self._face.set_child(box)
+        self.append(self._face)
+        self._save_btn = Gtk.Button(
+            icon_name="document-save-symbolic",
+            tooltip_text=_("Save to this computer"),
+            valign=Gtk.Align.CENTER,
+        )
+        self._save_btn.add_css_class("flat")
+        self.append(self._save_btn)
         if not self.needs_decode:
             # A file row's face is an icon and a name — built here rather
             # than in the fill loop, since there is nothing to decode and no
             # reason for the row to stand empty even one idle turn.
             self._slot.append(self._file_face(one))
             self._slot.add_css_class("filled")
-        weakly.connect_fn(self, "clicked", self, lambda row, _row: row._view.open(row._one))
+        weakly.connect_fn(self._face, "clicked", self, lambda row, _btn: row._view.open(row._one))
+        weakly.connect_fn(
+            self._save_btn, "clicked", self, lambda row, _btn: row._view.save(row._one, row._copy_suffix)
+        )
         right_click = Gtk.GestureClick(button=3)
         weakly.connect(right_click, "pressed", self._on_right_click)
         self.add_controller(right_click)
@@ -622,11 +693,18 @@ class _Row(Gtk.Button):
         only picture rows decode anything."""
         return self._one.kind == "image"
 
+    def focus_face(self) -> None:
+        self._face.grab_focus()
+
     def update(self, one: Attachment) -> None:
         """Re-label the row for a fresh sighting of the same attachment —
         the picture (or the file the icon names) is the same file, so the
         slot is left alone."""
         self._one = one
+        # For the files of another machine. On the service's own there is no
+        # button, a web image's row included: Show in Folder has the files,
+        # and the image is on the web (Copy Address, Open With…).
+        self._save_btn.set_visible(not apilink.is_local())
         if one.kind == "image":
             self._label.set_label(one.label)
             # The label is one ellipsized line, so the tooltip carries it
@@ -634,7 +712,7 @@ class _Row(Gtk.Button):
             # what anyone opens this panel to find. Plain text, never
             # markup: a caption is agent output and a path is whatever the
             # file system holds.
-            self.set_tooltip_text(
+            self._face.set_tooltip_text(
                 one.key if one.key == one.label else f"{one.label}\n{one.key}"
             )
             return
@@ -647,7 +725,7 @@ class _Row(Gtk.Button):
         caption = one.caption or one.context
         self._label.set_label(caption or "")
         self._label.set_visible(bool(caption))
-        self.set_tooltip_text(f"{caption}\n{one.key}" if caption else one.key)
+        self._face.set_tooltip_text(f"{caption}\n{one.key}" if caption else one.key)
 
     def _file_face(self, one: Attachment) -> Gtk.Widget:
         """The icon-and-name line a non-picture file shows in place of a
@@ -681,6 +759,7 @@ class _Row(Gtk.Button):
     def _landed(self, path: Path | None, error: str | None) -> None:
         if self.get_parent() is None:
             return  # struck off the list while the download ran
+        self._copy_suffix = path.suffix if path is not None else ""
         self._show(
             pictures.thumbnail(path, PANEL_WIDTH, _THUMB_HEIGHT)
             if path is not None
@@ -781,6 +860,36 @@ def _copy_may_open(one: Attachment) -> bool:
     if one.remote:
         return one.kind == "image"
     return blobcache.hands_to_an_app(one.key)
+
+
+def _write_copy(copy: Path, dest: str, landed: Callable[[str | None], bool]) -> None:
+    """Copy the cache's *copy* to *dest* (a thread's work), then *landed*
+    with what went wrong, or None. The bytes alone: the new file has this
+    device's default mode, never an executable one. Written beside *dest*
+    and moved into place, so a copy that fails leaves no half a file and
+    whatever was there before."""
+    error = None
+    partial = os.path.join(os.path.dirname(dest), f".{uuid.uuid4().hex}.part")
+    try:
+        shutil.copyfile(copy, partial)
+        os.replace(partial, dest)
+    except OSError as err:
+        error = str(err)
+        try:
+            os.unlink(partial)
+        except OSError:
+            pass
+    GLib.idle_add(landed, error, priority=GLib.PRIORITY_DEFAULT)
+
+
+def _not_fetched(one: Attachment, error: str | None) -> str:
+    """What to say when the service did not hand *one* over."""
+    words = (
+        _("couldn't download that image: {reason}")
+        if one.kind == "image"
+        else _("couldn't fetch that file: {reason}")
+    )
+    return words.format(reason=error or one.key)
 
 
 def _not_a_document(one: Attachment) -> str:

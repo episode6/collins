@@ -115,6 +115,11 @@ DEVICE = frozenset(
         # -- the Markdown export's destination: the file the chooser named. The
         # transcript is the service's (`store.transcript-export`, PR-2.8) ------------
         "window:MainWindow._on_export_save.work:Path.write_text",
+        # -- an attachment saved to this device: the blob cache's copy to the
+        # file the chooser named ----------------------------------------------------
+        "attachpanel:_write_copy:shutil.copyfile",  # to a temporary beside it
+        "attachpanel:_write_copy:os.replace",
+        "attachpanel:_write_copy:os.unlink",  # that temporary, when the copy failed
         # -- the desktop entry: `collins --install-desktop` and the sidebar's
         # *Add to applications* write this device's launcher, icon and units ----------
         "desktopentry:<module>:Path.resolve",

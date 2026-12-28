@@ -137,6 +137,34 @@ class Attachment:
         return self.caption or self.context or self.filename
 
 
+# The longest name a save dialog is offered: under the 255 bytes a file
+# system takes, for any script.
+_SAVE_NAME_BYTES = 200
+
+
+def save_name(one: Attachment, copy_suffix: str = "") -> str:
+    """The name *one* is offered to be saved under: the file's own; a web
+    image's from its address, ending in *copy_suffix* (the type it was
+    served as) when that says none. Foreign text either way: one path
+    component, no control characters, bounded with its suffix kept."""
+    name = one.filename
+    if one.remote:
+        try:
+            name = urllib.parse.unquote(os.path.basename(urllib.parse.urlsplit(one.key).path.rstrip("/")))
+        except ValueError:
+            name = ""
+        if not editorfiles.is_image_path(name) and editorfiles.is_image_path("x" + copy_suffix):
+            name = (name.strip(". ") or "image") + copy_suffix
+    name = "".join(ch if ch.isprintable() and ch != "/" else "_" for ch in name).strip()
+    if name in ("", ".", ".."):
+        return "image" if one.kind == "image" else "attachment"
+    stem, suffix = os.path.splitext(name)
+    if len(suffix) > 16:
+        stem, suffix = name, ""
+    room = _SAVE_NAME_BYTES - len(suffix.encode("utf-8"))
+    return stem.encode("utf-8")[:room].decode("utf-8", "ignore") + suffix
+
+
 def is_remote(key: str) -> bool:
     """Whether *key* is an http(s) URL rather than a local path.
 

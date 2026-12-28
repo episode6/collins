@@ -195,7 +195,8 @@ Enter opens, Esc closes.
   goes to an app only when it is a picture or a plain document: `.pdf`,
   `.txt`, `.md`, `.csv`, `.json`, `.log` and the picture types the
   lightbox shows. Anything else has no **Open With…** row there, and
-  clicking its file row says why.) Native chat and a Ctrl+click on a
+  clicking its file row says why; its save button downloads it all the
+  same.) Native chat and a Ctrl+click on a
   link that is not `http`, `https` or `mailto` (`ssh:`, an editor's
   `vscode:` link, a desktop's own handlers) are local extras too. A
   window that is **not** on the
@@ -716,6 +717,9 @@ handle at the terminal's right edge.
   **Right-click** a row for *Open With…*, *Show in Folder*, *Copy Path*,
   and *Remove From List*. A file that's no longer on disk stays listed, and
   says so.
+- **Save to your computer.** In a window connected to
+  [another machine](./remote), every row has a save button: pick a place and
+  the file is downloaded there, whatever its type (up to 50 MB).
 - **Floating or docked.** The panel slides in over the terminal; its dock
   button makes it a panel tab beside the terminal instead, where it can be
   split and moved like any other. It **docks itself** the first time a

@@ -727,3 +727,30 @@ def test_delivered_refuses_what_is_not_on_disk(tmp_path):
     assert attachrecords.delivered("bare.png") is None  # no root to try against
     assert attachrecords.delivered(None) is None
     assert attachrecords.delivered("   ") is None
+
+
+def _named(key, suffix="", kind="image"):
+    one = Attachment(key=key, kind=kind, remote=attachrecords.is_remote(key))
+    return attachrecords.save_name(one, suffix)
+
+
+def test_save_name_is_the_files_own():
+    assert _named("/srv/out/report.tar.gz", kind="file") == "report.tar.gz"
+    assert _named("/srv/out/evil.desktop", kind="file") == "evil.desktop"
+
+
+def test_save_name_of_a_web_image_takes_the_served_type_when_it_has_none():
+    assert _named("https://e.com/a/chart.png?w=2", ".webp") == "chart.png"
+    assert _named("https://e.com/assets/0b1c-22", ".png") == "0b1c-22.png"
+    assert _named("https://e.com/assets/0b1c-22", ".img") == "0b1c-22"
+    assert _named("https://e.com/", ".png") == "image.png"
+    assert _named("https://e.com/") == "image"
+
+
+def test_save_name_bounds_foreign_text():
+    assert _named("https://e.com/%2e%2e") == "image"
+    assert _named("https://e.com/%2e%2e", ".png") == "image.png"
+    assert _named("https://e.com/a%2Fb%00c%0A.png") == "a_b_c_.png"
+    long = _named("https://e.com/" + "%C3%A9" * 5000 + ".png")
+    assert long.endswith("é.png") and len(long.encode()) <= 200
+    assert len(_named("/x/" + "a." + "b" * 5000, kind="file")) <= 200
