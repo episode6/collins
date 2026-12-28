@@ -196,7 +196,7 @@ def test_thirty_to_a_page_in_the_sidebars_order_whatever_runs(staged, monkeypatc
     assert links.asked == [staged.store.get_session(staged.ids["s31"]).jsonl_path]  # this page's alone
     last = weblists.group(staged, key, "3", Links())
     assert [(one["title"], one["link"]) for one in last["sessions"] if one["running"]] == [("s64", "")]
-    still = {staged.ids["s0"]}  # s31 has: nothing on page 2 runs, and the group still does
+    still = {staged.ids["s0"]}  # s31 has ended, so nothing on page 2 runs
     monkeypatch.setattr(staged, "_running", lambda: still)
     page = weblists.group(staged, key, "2", Links())
     assert not any(one["running"] for one in page["sessions"]) and page["running"] is True
