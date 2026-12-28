@@ -60,12 +60,14 @@ CSS = """\
   --bg: #fafafa; --fg: #1d1d20; --dim: #5e5c64; --card: #ffffff;
   --line: #deddda; --accent: #1c71d8; --on-accent: #ffffff;
   --working: #1c71d8; --unread: #26803b; --waiting: #b35c00;
+  --interrupted: #c01c28;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1d1d20; --fg: #f6f5f4; --dim: #c0bfbc; --card: #2e2e32;
     --line: #46464b; --accent: #78aeed; --on-accent: #1d1d20;
     --working: #78aeed; --unread: #8ff0a4; --waiting: #ffbe6f;
+    --interrupted: #ff938c;
   }
 }
 * { box-sizing: border-box; }
@@ -155,6 +157,7 @@ h1 .icon { margin-right: 0.6rem; vertical-align: -0.3rem; }
 .working { color: var(--working); }
 .unread { color: var(--unread); }
 .waiting { color: var(--waiting); }
+.chip.interrupted { color: var(--interrupted); }
 .item .row { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0.25rem 0.75rem; }
 .item .row { font-size: 0.875rem; border-radius: 8px; }
 #saved { min-height: 1.5rem; margin: 0.5rem 0 0; text-align: center; }
@@ -678,12 +681,13 @@ def _chip(kind: str, text: str) -> str:
 
 
 def _facts(lang: str, session: dict) -> str:
-    """When the session last did something, and its chips."""
+    """When the session last did something, and its chips. None says that it is
+    open: its row's card does, and its own page's link or Resume button."""
     parts = [f"<span>{_h(session['subtitle'])}</span>"]
     if session["busy"]:
         parts.append(_chip("working", _t(lang, N_("Working"))))
-    elif session["running"]:
-        parts.append(_chip("running", _t(lang, N_("Running"))))
+    elif session["interrupted"]:
+        parts.append(_chip("interrupted", _t(lang, N_("Interrupted"))))
     if session["unread"]:
         parts.append(_chip("unread", _t(lang, N_("Unread"))))
     if session["waiting"]:
@@ -788,7 +792,7 @@ def render_home(model: dict, lang: str) -> str:
     for group in model["groups"]:
         facts = [f"<span>{_h(group['last']) if group['last'] else _t(lang, N_('No sessions'))}</span>"]
         if group["running"]:
-            facts.append(_chip("running", _t(lang, N_("{count} running"), count=group["running"])))
+            facts.append(_chip("running", _t(lang, N_("{n} open"), n=group["running"])))
         if group["busy"]:  # the pole in a word, for who does not see it
             facts.append(_chip("working", _t(lang, N_("Working"))))
         if group["unread"]:

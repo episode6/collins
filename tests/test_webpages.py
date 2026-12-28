@@ -242,12 +242,14 @@ def chips(html):
     "flags, seen",
     [
         ({}, []),
-        ({"running": True}, [("running", "Running")]),
+        ({"running": True}, []),
+        ({"interrupted": True}, [("interrupted", "Interrupted")]),
+        ({"running": True, "interrupted": True}, [("interrupted", "Interrupted")]),
         ({"running": True, "busy": True}, [("working", "Working")]),
         ({"unread": True}, [("unread", "Unread")]),
         ({"waiting": True}, [("waiting", "Waiting")]),
         (
-            {"running": True, "busy": True, "unread": True, "waiting": True},
+            {"running": True, "busy": True, "interrupted": True, "unread": True, "waiting": True},
             [("working", "Working"), ("unread", "Unread"), ("waiting", "Waiting")],
         ),
     ],
@@ -270,7 +272,7 @@ def test_work_wears_the_barber_pole():
     groups = home(of(running=2, busy=True), of("beta", running=1), of("gamma"))
     page = webpages.render_home(groups, "en")
     assert rows(page) == ["item busy", "item", "item"]
-    assert chips(page) == [("running", "2 running"), ("working", "Working"), ("running", "1 running")]
+    assert chips(page) == [("running", "2 open"), ("working", "Working"), ("running", "1 open")]
 
 
 @pytest.mark.parametrize(
@@ -319,7 +321,7 @@ def test_the_pole_is_the_sidebars():
 
 def test_the_counts_of_a_group():
     page = webpages.render_home(home(of(running=2, unread=1), of("beta"), of("gamma", last="")), "en")
-    assert chips(page) == [("running", "2 running"), ("unread", "1 unread")]
+    assert chips(page) == [("running", "2 open"), ("unread", "1 unread")]
     assert "No sessions" in page
 
 

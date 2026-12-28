@@ -284,7 +284,8 @@ def script():
     here = shown()
     link = f'<a class="open" href="{LINK}" target="_blank" rel="noopener noreferrer">'
     page = phone.get("/p/alpha")[2].decode()
-    check("the phone has its chip", "Running" in here[running][3], here)
+    card = re.search(rf'<li class="item(?! ended)[^"]*">{re.escape(link)}', page)
+    check("the phone has its card", card and "ended" in page, page)
     check("and its row is its link, for a page of its own", link in page, page)
     window = [row[1] for row in dict(in_the_window(win))["ALPHA"]]
     check("in the window's order, not above the others", [row[1] for row in here.values()] == window, here)
@@ -293,7 +294,7 @@ def script():
     check("which leads to it", 'id="new"' in phone.get("/p/alpha?new=1")[2].decode())
     check("and Resume for the one that does not run",
           f'action="/s/{other}/resume"' in here[other][4], here)  # fmt: skip
-    check("the projects count it", "1 running" in rows_of(phone.get("/")[2].decode())[2][3])
+    check("the projects count it", "1 open" in rows_of(phone.get("/")[2].decode())[2][3])
     page = phone.get(f"/s/{running}")[2].decode()
     check("and its own page has the link", f'href="{LINK}"' in page and "/resume" not in page, page)
 

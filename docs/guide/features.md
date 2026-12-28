@@ -2376,20 +2376,21 @@ opening the page does not use it up: the button does.
 
 - **Projects**, in the sidebar's order: *Favorites* if there are any, *Chats*, then
   your projects as you arranged them, each with when it was last active and how many
-  of its sessions are running or unread. A project that ships a
+  of its sessions are open or unread. A project that ships a
   `project-icon.svg` wears it here and over its own page, as in the sidebar; the
   icon is read in the background, so a new one shows on a reload half a minute later.
 - **A project's sessions**, newest first, thirty to a page. A favorite is under
   *Favorites*, as in the sidebar. What you archived is not listed, even while the
   window shows it, and neither is a draft. With nothing running, the form that starts a new
   one ([below](#start-a-session-from-the-phone)) is above them.
-- **A running session** keeps its place in that order and says *Running*. A tap opens
+- **A running session** keeps its place in that order, in a card with a border. A tap opens
   it in Claude, and *Details* its page here; one with no link opens that page. While a
   project has one, the form is behind a **New session** button.
 - **A session that isn't running** has gray text and no border, as in the sidebar.
 - **A row with a border has a bar down its left edge**, gray at rest. On a session it is
   green when a finished run is unread and red when you interrupted it, and one that
-  isn't running keeps those two, as in the sidebar.
+  isn't running keeps those two, as in the sidebar. The row says *Unread* or
+  *Interrupted* too.
 - **A session at work** has the sidebar's barber pole down the edge of its row, and
   so does the row of a project with one in it, which says *Working* too. The stripes stand still on a phone
   set to reduce motion.
