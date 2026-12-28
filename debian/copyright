@@ -52,12 +52,18 @@ Files: data/icons/hicolor/scalable/actions/alert-symbolic.svg
        data/icons/hicolor/scalable/actions/alert-important-symbolic.svg
        data/icons/hicolor/scalable/actions/alert-caution-symbolic.svg
        data/icons/hicolor/scalable/actions/ft-*-symbolic.svg
-       collins/webprmarks.py
 Copyright: GitHub, Inc.
 License: Expat
 Comment: From GitHub Octicons (https://github.com/primer/octicons), used
  unmodified; each SVG names its source Octicon in its header. See
  THIRD_PARTY_LICENSES.md.
+
+Files: collins/webprmarks.py
+Copyright: 2026 episode6, Inc.
+           GitHub, Inc.
+License: GPL-3.0-or-later and Expat
+Comment: The paths of some of the Octicons above, unmodified and under Expat,
+ as text in a module of Collins' own; its header has their notice.
 
 Files: collins/api/protocol.py
        collins/sshremote.py

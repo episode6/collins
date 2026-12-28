@@ -279,12 +279,12 @@ def test_the_chips(flags, seen):
 
 
 def test_a_row_has_one_mark_for_its_pull_requests():
-    prs = [a_pr(54, state="MERGED", standing=[("Merged pull request", {})]), a_pr(55)]
+    prs = [a_pr(54, state="MERGED", standing=[("Merged pull request", {})], checks=[]), a_pr(55)]
     marked = session(prs=prs, pr_state="OPEN", pr_badge="failed")
     html = webpages.render_group(a_group(marked, session()), "en")
     [mark] = re.findall(r'<span class="titled">(<svg class="pr-mark".*?</svg>)<span class="name">', html)
     assert re.findall(r'<path class="([^"]*)"', mark) == ["pr-green", "pr-red"]
-    assert 'aria-label="o/r#54 Merged pull request, o/r#55 Open pull request"' in mark
+    assert 'aria-label="o/r#54 Merged pull request, o/r#55 Open pull request 3 passed 1 failed"' in mark
     assert "github.com" not in html  # its page has the links
     unknown = webpages.render_group(a_group(session(prs=[a_pr()])), "en")
     assert re.findall(r'<path class="([^"]*)"', unknown) == ["pr-grey"]

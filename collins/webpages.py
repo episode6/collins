@@ -749,7 +749,10 @@ def _session_mark(lang: str, session: dict) -> str:
     """The one mark of a session's pull requests, "" with none."""
     if not session["prs"]:
         return ""
-    each = [" ".join([pr["slug"], *(said(lang, one) for one in pr["standing"])]) for pr in session["prs"]]
+    each = [
+        " ".join([pr["slug"], *(said(lang, one) for one in (*pr["standing"], *pr["checks"]))])
+        for pr in session["prs"]
+    ]
     return _pr_mark(session["pr_state"], session["pr_badge"], _h(", ".join(each)))
 
 

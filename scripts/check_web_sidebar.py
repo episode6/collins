@@ -112,6 +112,9 @@ time.sleep(600)
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
     fh.write(_SHIM)
 os.chmod(f"{E2E}/bin/claude", 0o755)
+with open(f"{E2E}/bin/gh", "w", encoding="utf-8") as fh:
+    fh.write("#!/bin/sh\nexit 1\n")  # nobody asks GitHub about PR
+os.chmod(f"{E2E}/bin/gh", 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
