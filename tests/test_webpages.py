@@ -280,7 +280,9 @@ def test_work_wears_the_barber_pole():
         ({"unread": True}, "item unseen"),
         ({"unread": True, "interrupted": True}, "item interrupted"),
         ({"unread": True, "interrupted": True, "busy": True}, "item busy"),
-        ({"unread": True, "interrupted": True, "running": False}, "item ended"),
+        ({"running": False}, "item ended"),
+        ({"running": False, "unread": True}, "item ended unseen"),
+        ({"running": False, "unread": True, "interrupted": True}, "item ended interrupted"),
     ],
 )
 def test_the_bar_says_what_the_guide_line_does(flags, look):
@@ -292,7 +294,9 @@ def test_the_bars_colors_are_the_sidebars():
     app = (Path(webpages.__file__).parent / "app.py").read_text(encoding="utf-8")
     for ours, theirs in (("unseen", "unread"), ("interrupted", "interrupted")):
         [color] = re.findall(rf"row\.session-child\.{theirs} \{{ border-left-color: (#\w+); \}}", app)
-        assert f".item.{ours} {{ border-left-color: {color}; }}" in webpages.CSS
+        rule = f".item.{ours} {{ border-left-color: {color}; }}"
+        # After the ended row's, which is as specific and takes every side away.
+        assert rule in webpages.CSS.split(".item.ended { border-color: transparent;")[1]
 
 
 def test_what_does_not_run_is_as_dim_as_in_the_sidebar():

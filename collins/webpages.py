@@ -112,6 +112,11 @@ nav a { display: inline-block; padding: 0.75rem 0; }
   padding-right: 0.5rem; border: 1px solid var(--line); background: var(--card);
   border-left-width: 4px; border-radius: 0 12px 12px 0;
 }
+/* A session that does not run: the sidebar's flat row and dimmed text (app.py's
+   :not(.running) rules). The border stays, unseen, so that its text lines up,
+   and the colors below, which come after it, still show on its left. */
+.item.ended { border-color: transparent; background: none; }
+.item.ended .name, .item.ended .facts > :not(.chip) { color: var(--fg); opacity: 0.55; }
 /* The bar down the left edge is the sidebar's guide line, in its colors: the card's
    own gray, or what a run left behind. */
 .item.unseen { border-left-color: #2ec27e; }
@@ -135,10 +140,6 @@ nav a { display: inline-block; padding: 0.75rem 0; }
 @media (prefers-reduced-motion: reduce) {
   .item.busy { animation: none; }
 }
-/* A session that does not run: the sidebar's flat row and dimmed text (app.py's
-   :not(.running) rules). The border stays, unseen, so that its text lines up. */
-.item.ended { border-color: transparent; background: none; }
-.item.ended .name, .item.ended .facts > :not(.chip) { color: var(--fg); opacity: 0.55; }
 .open.pic { display: flex; align-items: center; gap: 0.75rem; }
 .open.pic > span { flex: 1; min-width: 0; }
 .icon { flex: none; width: 1.75rem; height: 1.75rem; fill: var(--dim); object-fit: contain; }
@@ -735,15 +736,13 @@ def _list(items: list[str]) -> str:
 
 def _look(session: dict) -> str:
     """How a session's row is drawn, by the sidebar's order of what counts most:
-    "ended" is flat and dimmed, "busy" has the barber pole, "interrupted" and
-    "unseen" color the bar, and "" leaves it gray."""
-    if not session["running"]:
-        return "ended"
-    if session["busy"]:
+    "busy" has the barber pole, "interrupted" and "unseen" color the bar, and
+    "" leaves it gray. "ended", for one that does not run, is flat and dimmed:
+    it has no gray bar and no pole, and keeps the other two."""
+    if session["running"] and session["busy"]:
         return "busy"
-    if session["interrupted"]:
-        return "interrupted"
-    return "unseen" if session["unread"] else ""
+    bar = "interrupted" if session["interrupted"] else "unseen" if session["unread"] else ""
+    return bar if session["running"] else f"ended {bar}".rstrip()
 
 
 def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
