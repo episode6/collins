@@ -287,6 +287,9 @@ answers a 303 to `/` with the cookie.
 - **A session that does not run is flat, with dimmed text** (`.item.ended`), as the
   sidebar's `:not(.running)` rows; `test_what_does_not_run_is_as_dim_as_in_the_sidebar`
   holds the opacity to `app.py`'s. Groups and drafts keep their cards.
+- **A card's left edge is a bar, the sidebar's guide line** (`webpages._look`): gray,
+  `unseen` green, `interrupted` red, or the pole, in the sidebar's order of what counts
+  most. An ended row has none, and a group's is gray or the pole.
 - **A row at work has the sidebar's barber pole** (`.item.busy`), a group's too. It is
   a copy of `app.py`'s rule, and `test_the_pole_is_the_sidebars` holds the two
   together. `busy` counts for what runs alone, as the sidebar's `.running.busy`; a

@@ -109,10 +109,15 @@ nav a { display: inline-block; padding: 0.75rem 0; }
 .list { list-style: none; margin: 1rem 0; padding: 0; }
 .item {
   display: flex; align-items: center; gap: 0.5rem; min-height: 56px; margin: 0.5rem 0;
-  padding-right: 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card);
+  padding-right: 0.5rem; border: 1px solid var(--line); background: var(--card);
+  border-left-width: 4px; border-radius: 0 12px 12px 0;
 }
+/* The bar down the left edge is the sidebar's guide line, in its colors: the card's
+   own gray, or what a run left behind. */
+.item.unseen { border-left-color: #2ec27e; }
+.item.interrupted { border-left-color: #e01b24; }
 /* Work going on in it: the sidebar's barber pole (app.py has the same blues, slant,
-   period and pace), painted over the card's left border so that no text moves. The
+   period and pace), painted over that bar so that no text moves. The
    tile's 12px are one step up a 135deg slant of 8.485px, which is what makes it
    meet itself. */
 .item.busy {
@@ -138,7 +143,7 @@ nav a { display: inline-block; padding: 0.75rem 0; }
 .open.pic > span { flex: 1; min-width: 0; }
 .icon { flex: none; width: 1.75rem; height: 1.75rem; fill: var(--dim); object-fit: contain; }
 h1 .icon { margin-right: 0.6rem; vertical-align: -0.3rem; }
-.open { flex: 1; min-width: 0; padding: 0.5rem 0 0.5rem 1rem; color: inherit; text-decoration: none; }
+.open { flex: 1; min-width: 0; padding: 0.5rem 0 0.5rem 0.8rem; color: inherit; text-decoration: none; }
 .name {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   font-weight: 600; line-height: 1.3;
@@ -708,13 +713,11 @@ def _item(
     action: str = "",
     away: bool = False,
     icon: str = "",
-    busy: bool = False,
-    ended: bool = False,
+    look: str = "",
 ) -> str:
     """A row of a list; all of it is markup but *href*. *icon* is the picture
-    before its text, *busy* has it wear the barber pole, and *ended* has it
-    flat and dimmed, as a session that does not run."""
-    row = f'<li class="item{" busy" if busy else ""}{" ended" if ended else ""}">'
+    before its text, and *look* how its card is drawn (`_look`)."""
+    row = f'<li class="item{f" {look}" if look else ""}">'
     text = f'<span class="name">{name}</span><span class="facts">{facts}</span>'
     if icon:
         opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}>'
@@ -730,6 +733,19 @@ def _list(items: list[str]) -> str:
     return '<ul class="list">\n' + "\n".join(items) + "\n</ul>"
 
 
+def _look(session: dict) -> str:
+    """How a session's row is drawn, by the sidebar's order of what counts most:
+    "ended" is flat and dimmed, "busy" has the barber pole, "interrupted" and
+    "unseen" color the bar, and "" leaves it gray."""
+    if not session["running"]:
+        return "ended"
+    if session["busy"]:
+        return "busy"
+    if session["interrupted"]:
+        return "interrupted"
+    return "unseen" if session["unread"] else ""
+
+
 def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
     """Rows of sessions. One with a link opens in Claude, and its own page is
     behind a button; any other opens its own page."""
@@ -741,8 +757,7 @@ def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
         else:
             action = _action(lang, session, csrf)
         title, facts = _h(session["title"]), _facts(lang, session)
-        looks = {"busy": session["busy"], "ended": not session["running"]}
-        items.append(_item(link or own, title, facts, action, bool(link), **looks))
+        items.append(_item(link or own, title, facts, action, bool(link), look=_look(session)))
     return _list(items)
 
 
@@ -785,7 +800,7 @@ def render_home(model: dict, lang: str) -> str:
                 _group_name(lang, group),
                 "".join(facts),
                 icon=_group_icon(group, lazy=True),
-                busy=group["busy"],
+                look="busy" if group["busy"] else "",
             )
         )
     parts.append(_list(items))
@@ -1007,7 +1022,7 @@ def render_group(model: dict, lang: str) -> str:
 def render_session(model: dict, lang: str) -> str:
     """One session. *model*: `csrf`, the `group` its page leads back to (`kind`
     and `name`) and the `session`: `id`, `title`, `subtitle`, `preview`, the
-    flags `running`, `busy`, `unread` and `waiting`, its `link` ("" for none)
+    flags `running`, `busy`, `unread`, `waiting` and `interrupted`, its `link` ("" for none)
     and whether it is `resumable`."""
     session, group = model["session"], model["group"]
     parts = [f'<p class="facts">{_facts(lang, session)}</p>']

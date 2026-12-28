@@ -231,6 +231,7 @@ def test_a_session_as_a_client_is_told_of_it(staged):
         "busy": False,
         "unread": False,
         "waiting": False,
+        "interrupted": False,
         "link": "",
         "resumable": True,
     }
@@ -242,6 +243,9 @@ def test_a_session_as_a_client_is_told_of_it(staged):
     staged.store._apply()
     now = one()
     assert (now["title"], now["running"], now["busy"], now["waiting"]) == ("Another name", True, True, True)
+    staged.store.get_session(session_id).state = "interrupted"
+    now = weblists.session(staged, session_id, links)["session"]
+    assert (now["waiting"], now["interrupted"]) == (False, True)
     assert (now["link"], now["resumable"]) == (LINK, False)
 
 
