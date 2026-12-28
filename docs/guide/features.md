@@ -2386,6 +2386,7 @@ opening the page does not use it up: the button does.
 - **A running session** keeps its place in that order and says *Running*. A tap opens
   it in Claude, and *Details* its page here; one with no link opens that page. While a
   project has one, the form is behind a **New session** button.
+- **A session that isn't running** has gray text and no border, as in the sidebar.
 - **A session at work** has the sidebar's barber pole down the edge of its row, and
   so does the row of a project with one in it, which says *Working* too. The stripes stand still on a phone
   set to reduce motion.

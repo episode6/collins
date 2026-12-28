@@ -130,6 +130,10 @@ nav a { display: inline-block; padding: 0.75rem 0; }
 @media (prefers-reduced-motion: reduce) {
   .item.busy { animation: none; }
 }
+/* A session that does not run: the sidebar's flat row and dimmed text (app.py's
+   :not(.running) rules). The border stays, unseen, so that its text lines up. */
+.item.ended { border-color: transparent; background: none; }
+.item.ended .name, .item.ended .facts > :not(.chip) { color: var(--fg); opacity: 0.55; }
 .open.pic { display: flex; align-items: center; gap: 0.75rem; }
 .open.pic > span { flex: 1; min-width: 0; }
 .icon { flex: none; width: 1.75rem; height: 1.75rem; fill: var(--dim); object-fit: contain; }
@@ -705,10 +709,12 @@ def _item(
     away: bool = False,
     icon: str = "",
     busy: bool = False,
+    ended: bool = False,
 ) -> str:
     """A row of a list; all of it is markup but *href*. *icon* is the picture
-    before its text, and *busy* has it wear the barber pole."""
-    row = f'<li class="item{" busy" if busy else ""}">'
+    before its text, *busy* has it wear the barber pole, and *ended* has it
+    flat and dimmed, as a session that does not run."""
+    row = f'<li class="item{" busy" if busy else ""}{" ended" if ended else ""}">'
     text = f'<span class="name">{name}</span><span class="facts">{facts}</span>'
     if icon:
         opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}>'
@@ -735,7 +741,8 @@ def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
         else:
             action = _action(lang, session, csrf)
         title, facts = _h(session["title"]), _facts(lang, session)
-        items.append(_item(link or own, title, facts, action, bool(link), busy=session["busy"]))
+        looks = {"busy": session["busy"], "ended": not session["running"]}
+        items.append(_item(link or own, title, facts, action, bool(link), **looks))
     return _list(items)
 
 
