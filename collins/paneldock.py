@@ -1229,7 +1229,7 @@ class PanelDock(Adw.Bin):
         session's saved layout survives tabs that never touched it."""
         sizes = self.home_sizes()
         tree = self._serialize_node(self._tree.root)
-        self._flush_sizes()
+        self._flush_sizes()  # emits `size-changed` for a drag just made: its size is saved with the layout
         if tree == {"terminal": True}:
             tree = None  # no strips (or none persistable): the fresh default
         if tree is None and not sizes and not self._ever_spawned:

@@ -2784,6 +2784,7 @@ class MainWindow(Adw.ApplicationWindow):
         )
         if tab.attach_refused:
             tab.detach_pty()
+            tab.retire()  # it never gets a page to close
             return None
         tab.find_live_shells()  # by its pty: such a session has no saved layout
         page = self._add_tab(
@@ -2945,6 +2946,7 @@ class MainWindow(Adw.ApplicationWindow):
                 # It ended between the sidebar's word and the click: resumed
                 # instead, as any session with no pty is.
                 tab.detach_pty()
+                tab.retire()
                 tab = None
         if tab is None:
             tab = TerminalTab(

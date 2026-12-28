@@ -809,7 +809,8 @@ nothing may count on a tab that was put away. Three calls end one, all from
    (`page_retired`, the sizers' flush), the editor's watches, `SandboxChip.shutdown`,
    the bare names' `fs.watch`, the diff marks' listener (the marks stay), the PR
    hub, the re-ask on reconnect, its timers. It ends no process and touches no
-   widget. **Never for a handover** between windows. A new subscription on something
+   widget. A tab dropped before it has a page (`attach_refused`) gets it from the
+   window too, after `detach_pty`. **Never for a handover** between windows. A new subscription on something
    that outlives the tab (a hub, the link, `remotefiles.watcher()`, a style manager)
    is dropped there; there is no `destroy` handler to fall back on, and a closed
    window's tabs get neither call.

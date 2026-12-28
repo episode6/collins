@@ -923,3 +923,11 @@ def test_a_reread_asks_again_by_the_session_s_id(hub, monkeypatch):
     wire.calls.clear()
     mirror.reread("unknown")  # a session with none: nothing to ask
     assert not ran and not wire.calls
+
+    def refused(_prs):
+        raise ValueError("prs: too long")
+
+    monkeypatch.setattr(remoteprs, "resync", refused)
+    mirror.reread("s0")  # a list the protocol won't carry: the saved one stands
+    assert ran == ["worker"]
+    assert _listed(mirror) == [(1, "Merged"), (2, None)]

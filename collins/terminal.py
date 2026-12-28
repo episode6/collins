@@ -4189,14 +4189,17 @@ class TerminalTab(Gtk.Box):
         before an action, asked of a tab that is gone, is of a session with
         none. What is done **after** one goes round the tab, which may have
         been put away while `gh` ran: the re-read through the hub, the archive
-        through the app, each by the session's id as it is now.
+        through the app, each by the session's id as it is now. A tab whose
+        session has no id yet asks its session instead, as nothing else can.
         """
         session_id, hub, app = self.session_id, self._pr_store, Gio.Application.get_default()
         return prmenu.ActionHost(
             prompt_block=weakly.callback(self.prompt_block, dead=_("This session has no tab open.")),
             has_changes=weakly.fn(self, lambda tab: has_changes(tab.current_agent_cwd()), dead=False),
             send_prompt=weakly.callback(self.inject_prompt),
-            refresh=partial(hub.reread, session_id) if hub is not None and session_id else lambda: None,
+            refresh=partial(hub.reread, session_id)
+            if hub is not None and session_id
+            else weakly.callback(self._request_update),
             view_pr=weakly.callback(self.open_pr_page),
             view_unresolved=weakly.fn(self, lambda tab, pr: tab.open_pr_page(pr, unresolved=True)),
             confirm_merges=weakly.fn(self, lambda tab: tab._confirm_merges, dead=True),
@@ -4287,8 +4290,9 @@ class TerminalTab(Gtk.Box):
     def retire(self) -> None:
         """The tab goes for good, closed or detached: what outlives it (the
         pull-request hub, the watcher, the link) hears no more for it, and its
-        timers stop. For `MainWindow._on_close_page` alone, once everything
-        that ends, detaches or saves something has run; a tab handed to another
+        timers stop. For `MainWindow._on_close_page`, once everything that
+        ends, detaches or saves something has run, and for a tab the window
+        drops before it has a page (`attach_refused`); a tab handed to another
         window is not retired. Ends no process and touches no widget: whether
         the agent and the panel's shells run on is `detach_pty` or
         `release_pty`, and `detach_panel_ptys` or `release_panel_ptys`.
@@ -7254,7 +7258,7 @@ class TerminalTab(Gtk.Box):
         if unused and not self._editor_restored:
             return None
         self._outer_sizer.remember()
-        self._outer_sizer.flush()
+        self._outer_sizer.flush()  # emits `size-changed` for a drag just made, saved with this
         # A popped-out editor counts as open: the window itself isn't
         # persisted, so the session restores with the panel showing in-tab.
         state: dict = {

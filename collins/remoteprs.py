@@ -183,7 +183,11 @@ class RemotePrStore(GObject.Object):
             return
 
         def work() -> None:
-            prs = resync(asked)
+            try:
+                prs = resync(asked)
+            except ValueError as exc:  # a list the protocol won't carry; the poll goes on
+                log.debug("prs: reread of %s failed: %s", session_id, exc)
+                return
             GLib.idle_add(self._reread, session_id, asked, prs, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="pr-reread", daemon=True).start()
