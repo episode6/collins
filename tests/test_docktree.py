@@ -2,6 +2,9 @@
 
 """Unit tests for the dock's split tree (docktree)."""
 
+import gc
+import weakref
+
 import pytest
 
 from collins.docktree import DockTree, Leaf, Split
@@ -267,3 +270,24 @@ def test_first_beyond_walks_past_intermediate_splits():
 def test_first_beyond_single_leaf_is_none():
     tree = DockTree("term")
     assert tree.first_beyond("term", "v") is None
+
+
+def test_a_strip_goes_with_its_tree_by_reference_count():
+    """A closed tab's strips and terminals hang on the tree: a parent held
+    strongly makes it a cycle, and they wait for the collector."""
+
+    class Strip:
+        pass
+
+    gc.collect()
+    gc.disable()
+    try:
+        tree = DockTree("term")
+        strip = Strip()
+        split = tree.split("term", strip, "below")
+        assert tree.root is split and all(leaf.parent is split for leaf in (split.a, split.b))
+        gone = weakref.ref(strip)
+        del strip, split, tree
+        assert gone() is None
+    finally:
+        gc.enable()

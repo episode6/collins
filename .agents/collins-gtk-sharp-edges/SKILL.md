@@ -380,7 +380,10 @@ Feature-specific traps live in the feature skills; these are the general ones.
   dragged off: one reference to the child stayed behind every time (counted in
   `g_object_ref`: taken inside `gtk_widget_unparent`, where the window notes what
   the focus went with, and in the moves that were freed given back by the next
-  `set_focus`).
+  `set_focus`). **The page of an `Adw.TabView` is such a child**: transferred to
+  another window's view, or closed while it is the one shown, with the keyboard in
+  it, it leaves the focused widget behind for good (any widget; a dozen lines with
+  a button do it). `MainWindow._take_keyboard_from` puts the focus on None first.
 - **A raised exception that a frame of its own traceback still names is a
   cycle**: `raise value` where `value` is a local. Every widget whose method is on
   that stack, or holds one that is, waits for the collector. Drop the local in a
@@ -393,10 +396,10 @@ Feature-specific traps live in the feature skills; these are the general ones.
   closed git page (100 hunks: 22,000 objects and 34 MB before), the hunks a
   reload drops, the git page's commit and list dialogs, every other panel page
   (a pull request, a shell, a Local terminal, the composer's and the
-  attachments') and the strip its last page leaves. The editor of a tab put away
-  and the tab itself stay for good.
-  `PENDING` in `scripts/widgetleak.py` is the list; each PR of
-  `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
+  attachments') and the strip its last page leaves, a file closed in the editor,
+  and a session's tab with all of these in it. `PENDING` in
+  `scripts/widgetleak.py` is empty and asserted so. A closed window is not
+  freed. The tab guard and the dock's
   record of the last page in front hold nothing any more.
 - On Python 3.14 a young collection does not free young garbage in such a
   cycle at once (twenty collections freed none, two hundred all): a test

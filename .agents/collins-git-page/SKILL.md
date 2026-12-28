@@ -1278,7 +1278,8 @@ their builders (`commit_subject_argv`, `commit_message_argv`,
   handler of the page, the sidebar and the view goes through `weakly`; a child
   that needs its owner has `weakly.ref`; a worker's landing is a
   `weakly.callback`, and does nothing once the page has gone. What a page has to
-  do at its end is in `page_closed` (`_shutdown`), never on `destroy`; a page
+  do at its end is in `page_retired` (called by `page_closed`, and by the dock when
+  the whole tab goes), never on `destroy` or in `do_dispose`; a page
   that is unrealized may only be moving. `_HunkView` is a plain helper: its
   section or gap holds it (`views`), and it dies with its row. The exception on
   purpose is `GitSidebar.run_mutation`, whose `done` and `failed` hold the page

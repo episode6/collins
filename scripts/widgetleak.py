@@ -30,12 +30,13 @@ left, after the same collections, over the last round that ended alike. One stay
 is on is never freed (an `Adw.Breakpoint`, a `GtkSource.View`'s adjustments).
 It is printed for every scenario and fails those in `NO_HANDLERS_LEFT`.
 
-What is still to be converted is in `PENDING`: run and printed, and its leak
-fails nothing. (What a scenario asserts of its behaviour, a moved page that
-works or a shell that runs on, always counts.) **A pending scenario that is green
-fails the check**, "take it out of PENDING": green is all of what it would be
-held to outside, both readings and its own assertions, in every round. Anything
-short of that stays pending, and what it lacks is printed.
+`PENDING`, the scenarios whose leak is known and not fixed, is empty and asserted
+so. One may be in it within a stack of changes that ends by taking it out: it is
+run and printed, and its leak fails nothing. (What it asserts of its behaviour, a
+moved page that works or a shell that runs on, always counts.) **A pending
+scenario that is green fails the check**, "take it out of PENDING": green is all
+of what it would be held to outside, both readings and its own assertions, in
+every round. Anything short of that stays pending, and what it lacks is printed.
 
 There are several checks because one would run past the runner's 120 s. A file
 that reads over 75 s in CI is split again.
@@ -60,14 +61,11 @@ import weakref
 from collections import Counter
 
 ROUNDS = 3
-# Leaks known and not fixed yet. A scenario leaves this set in the PR that
-# converts what it closes, and never comes back.
-PENDING = {
-    "editor_switch",
-    "session_switch",
-}
+# Leaks known and not fixed yet: none, and `run` says so. A new scenario may
+# wait in here within one stack of changes for the one that fixes it.
+PENDING: set[str] = set()
 # The scenarios that may not leave a single `weakly.connect` behind.
-NO_HANDLERS_LEFT = {"pr_close", "git_close", "git_reload", "editor_file"}
+NO_HANDLERS_LEFT = {"pr_close", "git_close", "git_reload", "editor_file", "editor_switch", "session_switch"}
 # How many rounds apart a scenario leaves the same things on screen, where that
 # is not one: `git_reload` leaves its page split every other time.
 ALIKE = {"git_reload": 2}
@@ -561,6 +559,7 @@ def run(scenarios: dict, tops: dict[str, set[str]], alone: dict | None = None, i
     *inside* is what `in_a_process` runs."""
     global ARGS, PENDING, app
     alone, inside = alone or {}, inside or {}
+    check("no leak is waiting to be fixed", not PENDING, PENDING)
     parser = argparse.ArgumentParser()
     parser.add_argument("--strict", action="store_true", help="no scenario is pending")
     parser.add_argument("--inside", choices=list(inside), help=argparse.SUPPRESS)  # what a child process runs

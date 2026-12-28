@@ -215,8 +215,9 @@ neither a launch nor a reconnect owes pages for old PRs.
 `check_tabless_prs.py` walks it, a service restart included.
 
 Subscribers: sidebar rows connect in `__init__` and disconnect in `do_unroot`;
-tabs via `set_pr_store` (from `window._add_tab`), disconnected on `destroy`
-(tabs survive unroot when moving windows); a page in its `page_closed`. `PrViewPage.sync_summary()` must
+tabs via `set_pr_store` (from `window._add_tab`), disconnected in
+`TerminalTab.retire` (tabs survive unroot when moving windows); a page in its
+`page_retired`, which `page_closed` calls too. `PrViewPage.sync_summary()` must
 stay a pure `prstatus.known()` read — a fetch there loops
 fetch → absorb → hub. Session retitling after PRs (`pr_title_sessions`) rides
 `session-changed`. Never reintroduce per-surface relays (`prs-changed`,
@@ -823,10 +824,21 @@ land with `weakly.callback` and do nothing once it has gone, and
 `page_closed` takes it off the style manager and the hub. **What was being
 written finishes**: a merge, a comment, a review, a reply and a resolved thread
 hand their worker `_until_landed(widget, landed)` (`weakly.landing`), which keeps
-the page until gh has answered, so the PR is still marked due, the tab still
-hears of it and a merge-and-archive still archives. A new write goes the same
-way. `_pr_action_host` hands out weak callables: a page or a menu may keep the
-host, and one whose tab has gone answers as `prmenu.NO_HOST`.
+the page until gh has answered, so the PR is still marked due and a
+merge-and-archive still archives. A new write goes the same way, and lands at
+`PRIORITY_DEFAULT`.
+
+**The tab may have gone by then as well**, put away by a switch. So what an
+`ActionHost` does *after* an action goes by the session's id and round the tab:
+`refresh` is `RemotePrStore.reread(session_id)` (the session's list asked for again
+on a thread, the marks following by the hub's signals), `archive` is
+`App.archive_session_now(session_id)` (the window that shows the session, else the
+main one; its questions and its Undo as ever; nothing for one archived by hand
+meanwhile). What it asks *before* one (`prompt_block`, `has_changes`,
+`confirm_merges`, `send_prompt`, `view_pr`) stays weak to the tab, and answers as
+`prmenu.NO_HOST`'s with it gone. The page asks for its host through `_host()`,
+which remembers the last one that had a tab: `_until_landed` asks as the write
+starts, so its landing has the session's.
 
 ## Footguns
 

@@ -1088,19 +1088,22 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   and an `Adw.Breakpoint`. Hear the owner instead (the `Adw.BreakpointBin`'s
   `notify::current-breakpoint`), or take the handler off while the widget is
   out. **No handler on a widget's own `destroy`**, of any kind: clean-up
-  runs at the widget's explicit end (`page_closed`, the window's close-page
-  handler), and a Python function the widget calls while the collector frees
+  runs at the widget's explicit end (`page_closed`, `page_retired`,
+  `TerminalTab.retire`), and a Python function the widget calls while the collector frees
   it crashes the process. **A popover parented by hand goes through
   `contextmenu`** (`popup_at`, `popup_from`), which puts it on the nearest
   box: a list box or a text view freed with one hangs the app. **What a person
   started and has to finish** (a comment being posted, an upload) is handed to
   its worker as `weakly.landing(land)`, which keeps its widget until the answer
   lands, on purpose, and never on the worker's thread; any other worker lands
-  through `weakly.callback`. The tree is being converted module by module: `CONVERTED` in
+  through `weakly.callback`. **What a landing does to a session never goes
+  through the tab**, which may have been put away: it is settled as the action
+  starts and goes by the session's id through the service, the hub or the app
+  (`TerminalTab._pr_action_host`). `CONVERTED` in
   `tests/test_weak_handlers.py` names the modules held to this, in which
   **every** handler that names `self` is weak, the widget's own signals
-  included; `PENDING` in `scripts/widgetleak.py` names what still
-  leaks. New code follows it wherever it is.
+  included, and the `check_widget_leak*.py` checks look at what is freed. New
+  code follows it wherever it is.
 - **Settings.** A new setting is one entry in `state.DEFAULT_SETTINGS` (with a
   comment saying what it does and where it is read), its name in
   `state.SERVICE_SETTINGS` or `state.DEVICE_SETTINGS` (which file it lives

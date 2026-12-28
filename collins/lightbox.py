@@ -98,7 +98,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import animatedimage, apilink, blobcache, pictures, remoteimages  # noqa: E402
+from . import animatedimage, apilink, blobcache, pictures, remoteimages, weakly  # noqa: E402
 from .editorfiles import (  # noqa: E402
     LIGHTBOX_BUTTON_STRIP,
     LIGHTBOX_MIN_H,
@@ -830,9 +830,11 @@ def show_image(
     mine = _showing
     remote = remoteimages.looks_remote(key)
     pictures.forget(key)  # a fresh look: the agent may have rewritten the file
+    asked_over = weakly.ref(parent)
 
     def landed(path: Path | None, error: str | None) -> None:
-        if mine != _showing or parent.get_root() is None:
+        parent = asked_over()
+        if mine != _showing or parent is None or parent.get_root() is None:
             if on_shown is not None:
                 on_shown(False, "superseded" if mine != _showing else "gone")
             return

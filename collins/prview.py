@@ -315,6 +315,7 @@ class PrViewPage(Adw.Bin):
         self.set_size_request(_MIN_PAGE_WIDTH, -1)
         self._pr = pr
         self._host_factory = host_factory
+        self._last_host = prmenu.NO_HOST  # the last that had a tab (`_host`)
         self._detail: prdetail.PullRequestDetail | None = None
         # The last reply drawn, as `remoteprs` keeps it: a kept one that is
         # not this is another page's newer read (see `_on_map`).
@@ -476,7 +477,8 @@ class PrViewPage(Adw.Bin):
         self._checks = _ChecksSection()
         # The write half, built once and kept across fetches: a landed
         # background refresh must not eat a half-typed comment (see _Composer).
-        self._composer = _Composer(host_factory, weakly.callback(self._acted))
+        host = weakly.callback(self._host, dead=prmenu.NO_HOST)
+        self._composer = _Composer(host, weakly.callback(self._acted))
 
         # -- files ------------------------------------------------------------
         # The diff buffers follow the editor's style-scheme setting (or the
@@ -529,7 +531,7 @@ class PrViewPage(Adw.Bin):
         # two clicks and a submenu away. This is the page's only copy of them
         # now — the chip's menu still holds the full practions list.
         self._actions = _ActionBar(
-            host_factory,
+            host,
             weakly.callback(self._acted),
             weakly.callback(self._stack_acted),
             weakly.callback(self._set_stack_busy),
@@ -697,9 +699,13 @@ class PrViewPage(Adw.Bin):
         return {"kind": "pr", "url": self.pr_url}
 
     def page_closed(self) -> None:
-        """Closed for good (a move between strips is no close): the style
-        manager and the hub outlive any page, and hear no more for this one.
-        What the page still has in flight on GitHub finishes (`_until_landed`)."""
+        """Closed for good (a move between strips is no close)."""
+        self.page_retired()
+
+    def page_retired(self) -> None:
+        """Closed, or its tab is gone: the style manager and the hub outlive any
+        page, and hear no more for this one. What the page still has in flight
+        on GitHub finishes (`_until_landed`)."""
         if self._dark_id is not None:
             Adw.StyleManager.get_default().disconnect(self._dark_id)
             self._dark_id = None
@@ -1047,13 +1053,23 @@ class PrViewPage(Adw.Bin):
         self._composer.sync(self._pr, detail.viewer_is_author)
         self._restore_focus(kept, [card for _thread, card in self._thread_cards])
 
+    def _host(self) -> prmenu.ActionHost:
+        """The session beside this page. With its tab put away it is the last
+        one asked for, which is the one the write in flight was started on:
+        what is left to do for that session once the write lands (its list read
+        again, its archive) needs no tab."""
+        host = self._host_factory()
+        if host is not prmenu.NO_HOST:
+            self._last_host = host
+        return self._last_host
+
     def _acted(self) -> None:
         """Something the page did just landed on GitHub — a comment, a review,
         or one of the header buttons' actions: re-read everything that shows
         this PR, the page itself (whose fetch re-absorbs into the summary
         cache) and the summary the tab's own poll holds."""
         remoteprs.invalidate(self.pr_url)
-        self._host_factory().refresh()
+        self._host().refresh()
         self.refresh()
 
     def _description_card(self, detail: prdetail.PullRequestDetail) -> Gtk.Widget:
@@ -1084,7 +1100,7 @@ class PrViewPage(Adw.Bin):
         the row it is about: a PR can fail several checks and conflict as
         well, and one button asking for all of it in the right order
         (practions.repair_action) is the offer, not one per red row."""
-        return practions.repair_action(self._pr, self._host_factory().prompt_block())
+        return practions.repair_action(self._pr, self._host().prompt_block())
 
     def _repair_button(self, action: practions.Action) -> Gtk.Widget:
         """*action* (see `_repair_action`) as the Checks list's button.
@@ -1115,7 +1131,7 @@ class PrViewPage(Adw.Bin):
         return wrap
 
     def _on_repair(self, _button: Gtk.Button, prompt: str) -> None:
-        host = self._host_factory()
+        host = self._host()
         if host.prompt_block():  # sampled again: the section was built a fetch ago
             return
         host.send_prompt(prompt)
@@ -1532,7 +1548,7 @@ class PrViewPage(Adw.Bin):
         # blocking round trip on this thread, and the failure this follows
         # may be a service that is slow to answer.
         remoteprs.invalidate_all(dict.fromkeys([*live, self.pr_url]))
-        self._host_factory().refresh()
+        self._host().refresh()
         self.refresh()
 
     def _open_stack_entry(self, entry: prstack.StackEntry) -> None:
@@ -1541,7 +1557,7 @@ class PrViewPage(Adw.Bin):
         from inside a handler there is what the dock's rule defers.
         `view_pr` is None where the host shows no page; the click does
         nothing then."""
-        view = self._host_factory().view_pr
+        view = self._host().view_pr
         if view is None:
             return
         pr = self._stack_entry_pr(entry)
@@ -1622,7 +1638,7 @@ class PrViewPage(Adw.Bin):
         )
 
     def _on_stack_rebase(self, _button: Gtk.Button, popover_ref, prompt: str) -> None:
-        host = self._host_factory()
+        host = self._host()
         if host.prompt_block():  # sampled again: built a while ago
             return
         _popdown(popover_ref())
@@ -1655,7 +1671,7 @@ class PrViewPage(Adw.Bin):
             weakly.connect(merge_btn, "clicked", self._on_stack_merge, weakly.ref(popover), entry)
             box.append(merge_btn)
         if live:
-            action = practions.stack_rebase_action(pr, self._host_factory().prompt_block())
+            action = practions.stack_rebase_action(pr, self._host().prompt_block())
             rebase_btn = Gtk.Button(label=action.label, hexpand=True)
             rebase_btn.add_css_class("flat")
             rebase_btn.set_sensitive(not action.blocked)
@@ -1691,9 +1707,12 @@ def _page_of(widget: Gtk.Widget) -> PrViewPage | None:
 def _until_landed(widget: Gtk.Widget, landed: Callable) -> Callable:
     """*landed*, a method of *widget*'s, for the worker that runs one of the
     page's writes (a merge, a comment, a reply): *widget* and its page are kept
-    until it is called, once. A page closed meanwhile still has to mark the PR
-    due, tell the session and, after a merge-and-archive, put the session away."""
+    until it is called, once. A page closed meanwhile, or gone with its tab,
+    still has to mark the PR due, have the session's list read again and, after a
+    merge-and-archive, put the session away: whose, is settled here (`_host`)."""
     page = _page_of(widget)
+    if page is not None:
+        page._host()
 
     def land(*answer) -> bool:
         nonlocal page
@@ -2331,7 +2350,7 @@ class _ActionBar(Gtk.Box):
             except Exception:  # a button must never take the app down with it
                 log.debug("prview: %s on %s failed", action.key, pr.url, exc_info=True)
                 error = _("Collins couldn't run that action.")
-            GLib.idle_add(landed, action, error)
+            GLib.idle_add(landed, action, error, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="pr-view-action", daemon=True).start()
 
@@ -2634,7 +2653,7 @@ class _Composer(Gtk.Box):
             except Exception:  # a text box must never take the app down
                 log.debug("prview: posting to %s failed", pr.url, exc_info=True)
                 error = _("Collins couldn't run that action.")
-            GLib.idle_add(landed, label, error, clear)
+            GLib.idle_add(landed, label, error, clear, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="pr-post", daemon=True).start()
 
@@ -2907,7 +2926,7 @@ class _ThreadCard(Gtk.Box):
             except Exception:  # a card must never take the app down
                 log.debug("prview: thread action on %s failed", url, exc_info=True)
                 error = _("Collins couldn't run that action.")
-            GLib.idle_add(landed, label, error, sent_draft)
+            GLib.idle_add(landed, label, error, sent_draft, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="pr-thread-post", daemon=True).start()
 

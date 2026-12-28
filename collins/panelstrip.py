@@ -18,6 +18,11 @@ widget implementing the duck-typed `PanelPage` protocol:
     page_closed() -> None          # optional: tab is closing for real (not
                                    # a transfer) — last chance to rescue
                                    # anything living inside the widget
+    page_retired() -> None         # optional: the whole tab is going for good
+                                   # (PanelDock.retire); let go of what
+                                   # outlives it (the hub, a style manager, a
+                                   # watch). Ends nothing that runs; sent to a
+                                   # page nobody closed, and not by the strip
     holds_escape() -> bool         # optional: keep Escape from the dock's
                                    # restore-from-maximized (paneldock);
                                    # absent means the page never wants it

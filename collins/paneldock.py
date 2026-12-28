@@ -243,10 +243,11 @@ class PanelDock(Adw.Bin):
         # starts in the dock's own overlay so a dock nobody hands a wider
         # one to still works; the session tab swaps in its own right after
         # construction, which is what makes the overlay cover the editor
-        # column too (see set_maximize_host).
+        # column too (see set_maximize_host). That one is above the dock: held
+        # weakly (`_max_host`).
         self._max: _LiftRec | None = None
         self._max_pane = _MaxPane(weakly.callback(self.restore_maximized))
-        self._max_host = overlay
+        self._max_host_ref = weakly.ref(overlay)
         overlay.add_overlay(self._max_pane)
         # Escape puts a maximized page back down. CAPTURE, so it is decided
         # before the page's own widgets see it — a maximized shell's VTE
@@ -287,8 +288,12 @@ class PanelDock(Adw.Bin):
         if overlay is self._max_host:
             return
         self._max_host.remove_overlay(self._max_pane)
-        self._max_host = overlay
+        self._max_host_ref = weakly.ref(overlay)
         overlay.add_overlay(self._max_pane)
+
+    @property
+    def _max_host(self) -> Gtk.Overlay:
+        return self._max_host_ref()
 
     def set_page_factory(self, factory) -> None:
         """`factory(page_dict) -> PanelPage | None` conjures a non-shell page
@@ -1224,6 +1229,7 @@ class PanelDock(Adw.Bin):
         session's saved layout survives tabs that never touched it."""
         sizes = self.home_sizes()
         tree = self._serialize_node(self._tree.root)
+        self._flush_sizes()
         if tree == {"terminal": True}:
             tree = None  # no strips (or none persistable): the fresh default
         if tree is None and not sizes and not self._ever_spawned:
@@ -1234,6 +1240,23 @@ class PanelDock(Adw.Bin):
         if tree is not None:
             entry["tree"] = tree
         return entry
+
+    def _flush_sizes(self) -> None:
+        for rec in list(self._panes.values()):
+            rec.sizer.flush()
+
+    def retire(self) -> None:
+        """The dock's tab goes for good (`TerminalTab.retire`): a divider's size
+        still waiting to be announced is, and each page, a stowed or maximized
+        one included, takes its leave of what outlives the tab
+        (`page_retired`). Closes no page and ends nothing that runs in one: what
+        becomes of the shells was settled before. Idempotent."""
+        self._flush_sizes()
+        self._disarm_focus_trap()
+        for page in self.pages():
+            retired = getattr(page, "page_retired", None)
+            if retired is not None:
+                retired()
 
     def _serialize_node(self, node: Leaf | Split) -> dict | None:
         """One tree node as its layout dict. A strip with nothing
@@ -1602,6 +1625,13 @@ class PanelDock(Adw.Bin):
             return
         self._focus_root = weakly.ref(root)
         self._focus_handler = weakly.connect(root, "notify::focus-widget", self._on_root_focus_changed)
+
+    def rearm_focus_trap(self) -> None:
+        """The dock's tab is in another window now: a page maximized in it
+        keeps the keyboard there."""
+        if self._max is not None:
+            self._disarm_focus_trap()
+            self._arm_focus_trap()
 
     def _disarm_focus_trap(self) -> None:
         root = self._focus_root() if self._focus_root is not None else None

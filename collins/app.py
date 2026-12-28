@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -3767,6 +3767,17 @@ class App(Adw.Application):
         if isinstance(window, MainWindow):
             return window
         return next((w for w in self.get_windows() if isinstance(w, MainWindow)), None)
+
+    def archive_session_now(self, session_id: str) -> None:
+        """Archive a session for an action its own tab started and need not
+        have outlived (`TerminalTab._pr_action_host`: a merge and archive whose
+        tab was put away while `gh` ran), through the window that shows it, else
+        the main one, whose archive asks and undoes as every other does. One
+        that was archived by hand meanwhile, its tab gone with it, is left."""
+        shown = session_window(self, session_id)
+        window = shown or self._main_window()
+        if window is not None and (shown is not None or not self.state.is_archived(session_id)):
+            window.activate_action("win.archive-session-now", GLib.Variant("s", session_id))
 
     def _on_focus_session(self, _action, param: GLib.Variant) -> None:
         self.focus_session_id(param.get_string())

@@ -40,7 +40,7 @@ tab at every switch, so a page alone would load its PR from nothing each
 time its session came back. A new page draws the kept copy at once, and
 reads again only when that is no longer current (`detail_is_current`).
 
-GTK-free: GObject only.
+GTK-free: GLib and GObject only.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ import threading
 import time
 from pathlib import Path
 
-from gi.repository import GObject
+from gi.repository import GLib, GObject
 
 from . import apilink, practions, prdetail, prstatus
 from .api import protocol
@@ -171,6 +171,26 @@ class RemotePrStore(GObject.Object):
     def refresh(self, session_id: str, asked: list[PullRequest], prs: list[PullRequest]) -> None:
         """`PrStore.refresh`: a fetch's answer laid over the list as it is now."""
         self.set_prs(session_id, merge_refreshed(self.records(session_id), asked, prs))
+
+    def reread(self, session_id: str) -> None:
+        """One of the session's pull requests was acted on from this window:
+        ask for its list again, whatever became of the menu, the page or the
+        tab that did it. The service asks `gh` for what is marked due
+        (`invalidate`) and answers the rest from what it knows; the marks follow
+        by `status-changed`, the saved list by `refresh`."""
+        asked = self.prs(session_id)
+        if not asked:
+            return
+
+        def work() -> None:
+            prs = resync(asked)
+            GLib.idle_add(self._reread, session_id, asked, prs, priority=GLib.PRIORITY_DEFAULT)
+
+        threading.Thread(target=work, name="pr-reread", daemon=True).start()
+
+    def _reread(self, session_id: str, asked: list[PullRequest], prs: list[PullRequest]) -> bool:
+        self.refresh(session_id, asked, prs)
+        return GLib.SOURCE_REMOVE
 
     def attach(self, session_id: str, prs: list[PullRequest]) -> None:
         saved = prstatus.from_records(self.records(session_id))

@@ -539,8 +539,9 @@ what closes nothing), `check_widget_leak_panels.py`, `check_widget_leak_tab.py`.
 One that reads over 75 s in CI is split again: its own watchdog is at 112 s and
 neither that nor the rounds move. One scenario per way
 a widget tree goes, each with a warm-up and three rounds. Run one alone by its
-name; `--strict` empties `PENDING`, the scenarios whose leak is known and not
-fixed (their other assertions count all the same). **A pending scenario that is
+name. `PENDING`, the scenarios whose leak is known and not fixed, **is empty, and
+every check says so**; a scenario may only be in it within a stack of changes that
+ends by taking it out, and `--strict` empties it (their other assertions count all the same). **A pending scenario that is
 green fails the check** ("… is green: take it out of PENDING"), whichever change
 made it so: both readings and all it asserts itself, in every round of the run.
 Short of that it stays, and the line says what it lacks (`freed after
@@ -573,7 +574,10 @@ function on `destroy`, prints whether that does here.
 menu open while a reload, a switch of the layout and a close take away what it
 was opened on; `check_widget_leak_panels.py` has one of its own, for a footer
 chip, a node of the stack rail, the PR page's button, an attachment, a file of the
-editor's tree and a row of its Agent files. The last line is
+editor's tree and a row of its Agent files, and `check_widget_leak_tab.py` for the
+terminal's. There `put_away` is what was started in a tab that is put away before it
+is done (a comment, a merge that archives, a divider), and `tab_move` a tab handed
+to a second window with a page maximized. The last line is
 `weakly.dead_calls`, the handlers called after their owner had gone: a `True` (the
 emitter was still in a window) wants an explanation, since it is also how a
 helper that nobody keeps (`weakly.keep`) looks.
