@@ -1803,10 +1803,12 @@ class ServiceCore:
         interface's link to Claude): what a window does for a tab that is looked
         at. Its rows are unread no more, and what it said is read, under every id
         its row runs as."""
+        ids = {session_id}
         for row_id in self.store.rows_representing(session_id):
             self.store.set_unread(row_id, False)
+            ids.update(self.state.forward_chain(row_id))
         if self.notifications is not None:
-            for key in {session_id, *self.state.forward_chain(session_id)}:
+            for key in ids:
                 self.notifications.session_seen(key)
 
     def session_minted(self, record: hosting.SessionRecord, session_id: str | None) -> None:

@@ -2418,7 +2418,8 @@ changed.
 
 **Open in Claude**, on the page of a running session that is under Remote Control, does
 what a tap on its row does: the session opens on claude.ai, or in the Claude app if
-the phone has it. Either marks the session as read, here and in every Collins window.
+the phone has it. Either marks the session as read, here and in every Collins window,
+until its next run ends.
 Remote Control is Claude Code's: `/config` in Claude Code can turn
 it on for every session. The projects page has a line when your settings, or the
 machine's managed ones, switch it off; it has none when nothing sets it, since Claude

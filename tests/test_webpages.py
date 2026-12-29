@@ -200,7 +200,7 @@ def test_somebody_elses_text_is_text(text):
         page = Page(html)
         assert {tag for tag, _attrs in page.tags} <= TAGS, which
         scripts = [attrs for tag, attrs in page.tags if tag == "script"]
-        assert all(one in SCRIPTS for one in scripts) and len(scripts) <= len(SCRIPTS), which
+        assert scripts == [one for one in SCRIPTS if one in scripts], which  # each once at most
         assert page.all("meta", "http-equiv") == []
         assert not any(name.startswith("on") or name == "style" for _t, attrs in page.tags for name in attrs)
         assert page.text.replace("\ufffd", "\x00").count(shown) >= 1, (which, page.text)

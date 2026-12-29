@@ -887,6 +887,19 @@ def test_a_session_opened_in_claude_is_read(lists):
     assert lists.post(f"/s/{one}/opened").status == 200  # and again
 
 
+def test_what_a_session_said_under_its_other_ids_is_read_too(lists):
+    """A /bg fork with no row of its own: the row it came from stands for it."""
+    [row] = lists.stage(("first", "/w/alpha"))
+    stub, seen = str(uuid.uuid4()), []
+    lists.core.notifications = types.SimpleNamespace(session_seen=seen.append)
+    lists.core.state.forward_session(row, stub)
+    for session_id in (row, stub):
+        lists.feed.store.set_unread(row, True)
+        seen.clear()
+        lists.core.session_opened(session_id)
+        assert not lists.feed.store.get_item(row).unread and set(seen) == {row, stub}
+
+
 def test_a_post_that_starts_something_is_from_a_page_of_ours(lists):
     [one] = lists.stage(("first", "/w/al pha"))
     for path in ("/p/al%20pha/new", "/chats/new", f"/s/{one}/resume", "/projects/new"):
