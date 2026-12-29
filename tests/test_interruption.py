@@ -201,16 +201,20 @@ def test_stamps_older_than_the_guards_window_go_at_a_start(last):
     assert set(last.state.get_auto_resumed()) == {sid(2)}
 
 
-def test_a_state_that_cannot_be_written_does_not_stop_the_start(last, monkeypatch, caplog):
-    last.left()
+def test_a_state_that_cannot_be_written_stops_neither_the_start_nor_the_stop(last, monkeypatch, caplog):
+    last.left(agent(sid(1)), agent(sid(2)))
 
     def full(*args, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(last.state.__class__, "save", full)
     core = last.start()
+    names = [name for name, *_ in last.wrote]
+    assert {"set_interruption", "set_service_run"} <= set(names) and names.count("remove_pty") == 2
     core.record_stopping()
-    assert "disk full" in caplog.text
+    assert core.suspend() == 0
+    for said in ("plan was not", "removal was not", "run was not recorded", "record was not updated"):
+        assert said in caplog.text
     monkeypatch.undo()
 
 

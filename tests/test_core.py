@@ -1712,9 +1712,89 @@ def test_a_cli_that_takes_a_startup_programs_place_is_said_to_run(server, rows, 
     written = len(rows)
     core.cli_changed(record, True)
     assert len(rows) == written
+    # One look that misses it, and the next that finds it again.
+    known[0] = False
+    core.cli_changed(record, True)
+    assert "cli" not in _of(rows, pty)[-1]
+    known[0] = True
+    core.cli_changed(record, True)
+    assert _of(rows, pty)[-1]["cli"] is True
+    # It leaves, and something else runs in its shell: `cli_ever_ran` stands.
     known[0] = False
     core.cli_changed(record, False)
     assert "cli" not in _of(rows, pty)[-1]
+    written = len(rows)
+    core.cli_changed(record, True)
+    assert record.cli_ever_ran and len(rows) == written and "cli" not in _of(rows, pty)[-1]
+    known[0] = True  # started again there
+    core.cli_changed(record, True)
+    assert _of(rows, pty)[-1]["cli"] is True
+
+
+def test_another_program_in_the_shell_a_cli_left_is_not_the_cli(tmp_path, monkeypatch):
+    """An editor or a build started there is no session to bring back; in
+    real processes, and at a restart's adoption of one."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        cli = stage_cli("read line")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})  # or its shell would be ended
+        live = core.ptys.get(pty)
+
+        def says(cli_up, running=True):
+            _tick(core, pty)
+            return live.has_running_command() is running and ("cli" in live.row()) is cli_up
+
+        assert pump(8, lambda: says(True))
+        client.send_input(pty, b"\r")
+        assert pump(8, lambda: says(False, running=False))
+        client.send_input(pty, b"sleep 300\r")
+        assert pump(8, lambda: says(False)) and core.sessions[pty].cli_ever_ran
+        client.send_input(pty, b"\x03")
+        assert pump(8, lambda: says(False, running=False))
+        client.send_input(pty, cli.encode() + b"\r")
+        assert pump(8, lambda: says(True))
+        client.send_input(pty, b"\r")
+        assert pump(8, lambda: says(False, running=False))
+        client.send_input(pty, b"sleep 300\r")
+        assert pump(8, lambda: says(False))
+        live.cli_runs = True  # as a row the last service left could say
+        assert live.row()["cli"] is True
+        fresh = _restarted(core, tmp_path)
+        assert fresh.ptys.get(pty).has_running_command()
+        assert "cli" not in fresh.ptys.get(pty).row()
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
+
+
+@pytest.mark.parametrize("said", [True, False])
+def test_an_adoption_that_cannot_look_leaves_the_rows_word(tmp_path, monkeypatch, said):
+    from collins.service import session as session_mod
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        stage_cli("sleep 300")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        assert pump(5, lambda: _cli_up(core, pty))
+        core.ptys.get(pty).cli_runs = said
+
+        def unreadable(self):
+            raise OSError("no /proc")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(session_mod.Session, "agent_is_running", unreadable)
+            fresh = _restarted(core, tmp_path)
+        assert ("cli" in fresh.ptys.get(pty).row()) is said
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
 
 
 def test_no_client_is_told_a_minted_id(app_state, projects_dir, tmp_path, monkeypatch):

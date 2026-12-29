@@ -789,7 +789,10 @@ class ServiceCore:
         lost = {pty_id: row for pty_id, row in rows.items() if pty_id not in seen}
         self._note_interruption(lost)  # on the disk before the rows go
         for pty_id in lost:
-            self.state.remove_pty(self.app_id, pty_id)
+            try:
+                self.state.remove_pty(self.app_id, pty_id)
+            except OSError as exc:
+                log.error("pty %d: its row's removal was not written (%s)", pty_id, exc)
         self._note_run()
         if rows and not seen:
             log.info("no pty of the %d in the table survived; the rows are dropped", len(rows))
@@ -922,6 +925,7 @@ class ServiceCore:
             running = bool(record.session.has_running_command())
             # By its name: the foreground may be a startup file's program.
             record.cli_ever_ran = record.session.agent_is_running()
+            # One fresh read; the record's own `agent_running` has none yet.
             self.ptys.set_cli(pty, running and record.cli_ever_ran)
         except Exception:
             log.exception("session %s: the adopted pty's foreground could not be read", record.handle)
@@ -5333,9 +5337,10 @@ class ServiceCore:
             self._reach_expected(record)
         elif (running or ran_before) and not record.cli_ever_ran:
             record.spawned_at = time.monotonic()
-        # Before the return below: the CLI can come up with no change of
-        # *running*, after a startup file's program.
-        self.ptys.set_cli(self.ptys.ptys[pty_id], running and record.cli_ever_ran)
+        # Before the return below: the CLI can come up, and give way to another
+        # program, with no change of *running*. The agent seen now, not
+        # `cli_ever_ran`: an editor in the shell it left is no session to resume.
+        self.ptys.set_cli(self.ptys.ptys[pty_id], running and record.agent_running())
         if ran_before == running:
             return
         if not running:

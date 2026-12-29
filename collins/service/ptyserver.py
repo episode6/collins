@@ -462,7 +462,7 @@ class Pty:
         # none. In the row until the session is bound, for the next service
         # to find the transcript by.
         self.minted: str = ""
-        # Whether an agent's CLI itself is up, as the service last knew
+        # Whether an agent's CLI is what runs in it now, as the service last saw
         # (`PtyServer.set_cli`), in the row for a service that finds the row
         # and no pty: what ran when the machine went down (crashresume).
         self.cli_runs = False
@@ -1340,9 +1340,9 @@ class PtyServer:
             self._record_row(pty)
 
     def set_cli(self, pty: Pty, running: bool) -> None:
-        """Whether the CLI on the agent pty *pty* is up from now on, its row
-        written when that moved; never for a shell or a fork under its
-        origin's id (`Pty.fork`)."""
+        """Whether the agent's CLI is what runs on *pty* from now on (not
+        another program in the shell it left), its row written when that moved;
+        never for a shell or a fork under its origin's id (`Pty.fork`)."""
         running = bool(running) and pty.kind != _SHELL and not pty.fork
         if pty.cli_runs != running:
             pty.cli_runs = running

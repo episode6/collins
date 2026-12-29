@@ -1795,9 +1795,13 @@ The `Session` is the service's (spec §3.19). The pieces:
   and an agent's `attached` (written
   only when true: its launch attached to a background agent;
   `PtyServer.set_attached`, told by the spawn and by the host's
-  `attached_changed`), `cli` (while its CLI is up: `PtyServer.set_cli`, told by
-  every `cli_changed`, also when *running* has not moved, since a startup file's
-  program can hold the foreground until the CLI has it, and by the adoption)
+  `attached_changed`), `cli` (while the agent is what runs in it, by the
+  record's `agent_running` and never by `cli_ever_ran`, which an editor in the
+  shell it left would satisfy: `PtyServer.set_cli`, told by every `cli_changed`,
+  also when *running* has not moved, since a startup file's program can hold the
+  foreground before the CLI and any other after it, and by the adoption; a look
+  that misses the agent drops it until the next poll, on purpose undebounced: a
+  session wrongly left is better than one wrongly resumed)
   and `fork` (its `session` is its origin's, a CLI without `--session-id`: set
   at the spawn, never cleared, and never beside `cli`, which would say that the
   origin ran). What an adopted session can't find out again has to be
