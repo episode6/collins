@@ -53,10 +53,10 @@ from .state import AppState  # noqa: E402
 TITLE = N_("Token use")
 DESCRIPTION = N_(
     "Each of these runs Claude on your behalf, against your subscription's "
-    "usage limits, without a prompt from you. Every run is a headless "
-    "claude -p from a scratch directory, carrying none of your skills, MCP "
-    "servers, or the CLI's tools, so it never appears as a session and "
-    "costs little more than its prompt."
+    "usage limits, without a prompt from you. Except for Continue below, every "
+    "run is a headless claude -p from a scratch directory, carrying none of "
+    "your skills, MCP servers, or the CLI's tools, so it never appears as a "
+    "session and costs little more than its prompt."
 )
 SEARCH_TERMS = ("token", "tokens", "quota", "usage", "cost")
 
@@ -374,9 +374,10 @@ class ModelRows:
 # Sonnet)", the longest of the labels the pickers show by default (see the
 # helper below).
 _VALUE_MIN_PX = 160
+_RESUME_VALUE_MIN_PX = 80  # "Continue"
 
 
-def _keep_value_readable(row: Adw.ComboRow) -> None:
+def _keep_value_readable(row: Adw.ComboRow, min_px: int = _VALUE_MIN_PX) -> None:
     """Keep a picker's value ("Default (latest Haiku)") from ellipsizing
     beside its long subtitle.
 
@@ -395,7 +396,7 @@ def _keep_value_readable(row: Adw.ComboRow) -> None:
     while stack:
         widget = stack.pop()
         if isinstance(widget, Gtk.ListView) and widget.has_css_class("inline"):
-            widget.set_size_request(_VALUE_MIN_PX, -1)
+            widget.set_size_request(min_px, -1)
             return
         sibling = widget.get_next_sibling()
         if sibling is not None:
@@ -441,6 +442,7 @@ def _resume_row(state: AppState, on_change: Callable[[], None]) -> Adw.ComboRow:
     row.set_model(Gtk.StringList.new([_(label) for _value, label in RESUME_CHOICES]))
     values = [value for value, _label in RESUME_CHOICES]
     row.set_selected(values.index(state.get_setting(crashresume.SETTING)))
+    _keep_value_readable(row, _RESUME_VALUE_MIN_PX)
 
     def on_selected(row: Adw.ComboRow, _pspec) -> None:
         # Read by the service at its next start, and by one resuming now.

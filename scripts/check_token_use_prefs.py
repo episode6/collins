@@ -310,8 +310,8 @@ def step_layout() -> bool:
     check("the renew switch opens on (the default)", isinstance(renew, Adw.SwitchRow) and renew.get_active())
     values = [resume.get_model().get_string(i) for i in range(resume.get_model().get_n_items())]
     check(
-        "interrupted sessions are reopened or not, and reopened by default",
-        values == ["Off", "Reopen"] and resume.get_selected() == 1,
+        "interrupted sessions are left, reopened or told to go on, and reopened by default",
+        values == ["Off", "Reopen", "Continue"] and resume.get_selected() == 1,
         (values, resume.get_selected()),
     )
     check(
