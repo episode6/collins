@@ -693,6 +693,18 @@ def setting_allowed(key: str, value: object) -> bool:
     return key not in SETTING_CHOICES or value in SETTING_CHOICES[key]
 
 
+def stored_setting(key: str):
+    """Service setting *key* as state.json has it, for a program that is no
+    service (`collins-service --check`): the file is read and nothing else is,
+    or migrated, or written. The default for a file that is not there or that
+    can't be read, and for a word the setting does not take."""
+    try:
+        value = json.loads(_STATE_FILE.read_text(encoding="utf-8"))["settings"][key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULT_SETTINGS[key]
+    return value if setting_allowed(key, value) else DEFAULT_SETTINGS[key]
+
+
 def _ui_state_file() -> Path:
     """ui-state.json beside state.json (so a test's redirect of the config
     dir carries it)."""

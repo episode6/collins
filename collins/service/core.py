@@ -544,6 +544,9 @@ class ServiceCore:
         self.gh_status: str | None = None
         self._gh_checking = False
         self._gh_wanted = 0  # bumped by each drop of the answer (check_gh)
+        # When the service starts by itself (`protocol.AUTOSTARTS`), as `main`
+        # learnt it once at the start; None until then or where it can't be told.
+        self.autostart: str | None = None
         self._sweep_source = 0
         self._orphan_sweep_refused = False  # logged once (sweep_orphan_uploads)
         # The e2e probe (D27): served only when the service runs with the
@@ -2346,6 +2349,8 @@ class ServiceCore:
         fields["reach"] = self.reach_status()[: protocol.ARG_TEXT_MAX]
         if self.gh_status is not None:
             fields["gh"] = self.gh_status[: protocol.SHORT_MAX]
+        if self.autostart is not None:
+            fields["autostart"] = self.autostart
         keeper = self.ptys.keeper
         if keeper is not None and keeper.connected and isinstance(keeper.pid, int) and keeper.pid > 0:
             # The keeper's pid (PR-3.6): with one, a restart keeps every pty

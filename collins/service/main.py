@@ -113,6 +113,7 @@ from ..api import client as api_client
 from ..api import protocol
 from ..api import server as api_server
 from ..i18n import english
+from ..state import stored_setting
 from . import keeper as keeper_mod
 from . import reach, reachserver, units
 
@@ -534,6 +535,45 @@ def linger_user() -> str:
         return "$USER"
 
 
+def linger_unknown() -> str:
+    """Why `lingering` said None."""
+    return "no loginctl" if shutil.which("loginctl") is None else "loginctl did not say"
+
+
+def autostart(app_id: str) -> tuple[str, str]:
+    """When the service starts by itself (`protocol.AUTOSTARTS`), or "" and why
+    that can't be told. It asks systemd and logind, and blocks: not for the main
+    loop. The units are the default app id's alone."""
+    if app_id != APP_ID:
+        return "", f"the units are for {APP_ID}"
+    if shutil.which("systemctl") is None:
+        return "", "no systemctl"
+    enabled = units.is_enabled()
+    if enabled is None:
+        return "", "systemctl did not say"
+    if not enabled:
+        return protocol.AUTOSTART_WINDOW, ""
+    linger = lingering()
+    if linger is None:
+        return "", linger_unknown()
+    return protocol.AUTOSTART_BOOT if linger else protocol.AUTOSTART_LOGIN, ""
+
+
+def autostart_line(app_id: str) -> str:
+    """What `--check` says of it, with what there is to run where it does not."""
+    word, why = autostart(app_id)
+    if word == protocol.AUTOSTART_BOOT:
+        return "yes"
+    if word == protocol.AUTOSTART_LOGIN:
+        return "at login (the unit is enabled; lingering is off)"
+    if word == protocol.AUTOSTART_WINDOW:
+        return (
+            f"no (enable it: systemctl --user enable {units.UNIT}; "
+            f"without a login at boot also: loginctl enable-linger {linger_user()})"
+        )
+    return f"unknown ({why})"
+
+
 def web_verdict(path: str) -> str:
     """What the service on the socket *path* says of its web interface: only
     the one running knows whether it listens."""
@@ -691,8 +731,7 @@ def check(app_id: str, out=sys.stdout) -> int:
     linger = lingering()
     print(f"service:      {__version__}, app id {app_id}", file=out)
     if linger is None:
-        why = "no loginctl" if shutil.which("loginctl") is None else "loginctl did not say"
-        print(f"lingering:    unknown ({why})", file=out)
+        print(f"lingering:    unknown ({linger_unknown()})", file=out)
     elif linger:
         print("lingering:    on", file=out)
     else:
@@ -704,6 +743,8 @@ def check(app_id: str, out=sys.stdout) -> int:
             f"the last logout; to keep them: loginctl enable-linger {linger_user()})",
             file=out,
         )
+    print(f"start at boot: {autostart_line(app_id)}", file=out)
+    print(f"resume:       {stored_setting(crashresume.SETTING)}", file=out)
     if runtime:
         print(f"runtime dir:  {runtime}", file=out)
     else:
@@ -1053,8 +1094,28 @@ class Service:
         os.environ.pop("NOTIFY_SOCKET", None)
         self.environment.pop("NOTIFY_SOCKET", None)
         log.info("collins-service %s listening on %s", __version__, path)
+        self._ask_autostart()
         core.start_resume()
         return path
+
+    def _ask_autostart(self) -> None:
+        """Whether the service starts by itself, for `service.status`: asked once,
+        on a thread, and absent until it has landed or when it can't be told."""
+
+        def landed(word: str) -> bool:
+            self.core.autostart = word or None
+            return False
+
+        def work() -> None:
+            try:
+                word, why = autostart(self.app_id)
+            except Exception:  # absent, and nothing else
+                log.exception("whether the service starts by itself could not be asked")
+                return
+            log.info("the service starts by itself: %s", word or f"unknown ({why})")
+            GLib.idle_add(landed, word, priority=GLib.PRIORITY_DEFAULT)
+
+        threading.Thread(target=work, name="autostart", daemon=True).start()
 
     def run(self) -> int:
         self.loop.run()

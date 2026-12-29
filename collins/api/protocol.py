@@ -775,6 +775,13 @@ JOB_REFUSED = "refused"
 JOB_CANCELLED = "cancelled"
 JOB_STATES = frozenset({JOB_RUNNING, JOB_DONE, JOB_FAILED, JOB_REFUSED, JOB_CANCELLED})
 
+# When the service starts by itself (`service.status`'s `autostart`): with the
+# machine, when its person logs in, or not at all, so with the first window.
+AUTOSTART_BOOT = "boot"
+AUTOSTART_LOGIN = "login"
+AUTOSTART_WINDOW = "window"
+AUTOSTARTS = (AUTOSTART_BOOT, AUTOSTART_LOGIN, AUTOSTART_WINDOW)
+
 # The notification kinds a client may post (a finished run's row is
 # `notify.green`'s).
 POST_KINDS = frozenset({"message", "bell", "update"})
@@ -3343,6 +3350,9 @@ _TABLE: tuple[MessageType, ...] = (
                 # what a client abbreviates the service's paths with and
                 # where a shell row with no cwd starts (PR-3.0 item 3).
                 "home": _PATH,
+                # When the service starts by itself: one of AUTOSTARTS, absent
+                # where that can't be told.
+                "autostart": _SHORT,
                 # Whether a session can be launched able to route to a
                 # client's network on this machine (the `reach` family):
                 # "available", or the reason it is not.
@@ -3843,8 +3853,14 @@ CONFORMANCE_LEVELS: Mapping[int, Conformance] = {
             "`refused`. The client then stays remote, which is correct.",
             "A server should send `implementation`. A hello with neither that nor any family is the shape "
             "of a service from before families, and a client may offer to restart it.",
+            "`service.status`: `autostart` says when the server starts by itself: "
+            f"`{AUTOSTART_BOOT}` with its machine, `{AUTOSTART_LOGIN}` when its person logs in there, "
+            f"`{AUTOSTART_WINDOW}` not before a client starts it. A client reads any other word, or none, "
+            "as unknown.",
         ),
-        status_fields=("version", "protocol", "ptys", "busy", "clients", "started", "pid", "cli", "home"),
+        status_fields=(
+            "version", "protocol", "ptys", "busy", "clients", "started", "pid", "cli", "home", "autostart",
+        ),
     ),
     1: Conformance(
         "Sessions and terminals",

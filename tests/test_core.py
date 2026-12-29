@@ -4199,6 +4199,13 @@ def test_service_status_says_whether_gh_is_ready(server, monkeypatch):
     assert server.core.gh_status == ghsetup.LOGGED_OUT
 
 
+def test_service_status_says_when_the_service_starts_by_itself(server):
+    client = server.connect(lambda *a: None, lambda e: None, device="laptop")
+    assert "autostart" not in client.request({"t": "service.status"})  # not known, or not yet
+    server.core.autostart = "login"
+    assert client.request({"t": "service.status"})["autostart"] == "login"
+
+
 def test_service_status_says_the_services_home(server, tmp_path, monkeypatch):
     """PR-3.0 item 3: what a client abbreviates the service's paths with."""
     monkeypatch.setenv("HOME", str(tmp_path / "svc-home"))

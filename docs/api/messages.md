@@ -122,7 +122,7 @@ Enough for a client to connect and show an empty list.
 
 **Message types:** `hello`, `local`, `subscribe`, `service.status`
 
-**`service.status` fields:** `version`, `protocol`, `ptys`, `busy`, `clients`, `started`, `pid`, `cli`, `home`
+**`service.status` fields:** `version`, `protocol`, `ptys`, `busy`, `clients`, `started`, `pid`, `cli`, `home`, `autostart`
 
 **Also:**
 
@@ -130,6 +130,7 @@ Enough for a client to connect and show an empty list.
 - `service.status` needs only `version` and `protocol`.
 - A server with no local proof leaves `local_proof` out of its hello and refuses `local` `refused`. The client then stays remote, which is correct.
 - A server should send `implementation`. A hello with neither that nor any family is the shape of a service from before families, and a client may offer to restart it.
+- `service.status`: `autostart` says when the server starts by itself: `boot` with its machine, `login` when its person logs in there, `window` not before a client starts it. A client reads any other word, or none, as unknown.
 
 ### Level 1: Sessions and terminals
 
@@ -3885,6 +3886,7 @@ No fields.
 | `keeper_held` | integer, 0–2^31 − 1 | optional |
 | `cli` | string, at most 4,096 characters | optional |
 | `home` | absolute path, at most 4,096 characters, no NUL | optional |
+| `autostart` | string, at most 32 characters | optional |
 | `reach` | string, at most 4,096 characters | optional |
 
 ### `cli.check`
