@@ -4110,7 +4110,7 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | Setting | Value | What it does |
 | --- | --- | --- |
 | `claude_cli_path` | string | Where the CLI is when the service's `PATH` doesn't say. |
-| `notify_command` | string | A command run for a notification when no client is attached. |
+| `notify_command` | string | A command run for a notification when no client is attached, and always for sessions left stopped because they kept going down. |
 | `notify_finish_delay` | integer | Seconds a finished session stands idle before its notification command runs. |
 | `title_model` | string | The `--model` for generated session titles; empty is automatic. |
 | `icon_model` | string | The `--model` for generated project icons; empty is automatic. |

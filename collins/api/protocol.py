@@ -3676,7 +3676,8 @@ class ServiceSetting:
 SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "claude_cli_path": ServiceSetting("string", "Where the CLI is when the service's `PATH` doesn't say."),
     "notify_command": ServiceSetting(
-        "string", "A command run for a notification when no client is attached.",
+        "string", "A command run for a notification when no client is attached, "
+        "and always for sessions left stopped because they kept going down.",
     ),
     "notify_finish_delay": ServiceSetting(
         "integer", "Seconds a finished session stands idle before its notification command runs.",
