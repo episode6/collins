@@ -97,6 +97,7 @@ CHECK_SECONDS = {
     "check_widget_leak_tab.py": 21.0,
     "check_prefs_web.py": 21.9,
     "check_welcome.py": 19.7,
+    "check_crash_resume.py": 19.4,  # a dev box, not CI; three crashes and two stops
     "check_start_session_worktree.py": 19.1,
     "check_pr_stack_rail.py": 18.4,
     "check_composer_paste_back.py": 18.3,
