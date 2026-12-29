@@ -562,6 +562,27 @@ class SessionStarter:
         if not reply.get("ok"):
             log.warning("pty %d could not be closed: %s", record.pty_id, reply.get("msgid"))
 
+    def require_box(self, record, refused: Callable[[], None]) -> None:
+        """The session on *record* was resumed to be sandboxed: one that turns
+        out to have no box is ended, and *refused* called. That is known at once,
+        or once its launch is typed: a worktree that is gone is checked out again
+        first, off the main loop, and the box made after it. Nothing was typed
+        into the session, and its record keeps its box."""
+
+        def look() -> bool:
+            """Whether it is still to be seen."""
+            if record is None or self.core.sessions.get(record.pty_id) is not record:
+                return False
+            if record.session.launch_pending:
+                return True
+            if not record.session.sandboxed:
+                self.end(record)
+                refused()
+            return False
+
+        if look():
+            self.timeout_add(POLL_MS, look)
+
     # -- the call ---------------------------------------------------------------
 
     def start(self, session, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:

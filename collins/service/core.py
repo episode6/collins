@@ -3328,6 +3328,36 @@ class ServiceCore:
         )
         return self.tools
 
+    def resume_request(self, session_id: str) -> dict | None:
+        """The `spawn` that resumes the session, as a window's tab makes it
+        (`MainWindow.open_session`, `TerminalTab._service_spawn`), for a resume
+        with no window behind it: the phone's and the resumer's. None for a
+        session the store does not know. No permission mode is brought back but
+        the sandbox's own."""
+        session = self.store.get_session(session_id)
+        if session is None:
+            return None
+        cols, rows = startsession_mod.DEFAULT_SIZE
+        request: dict = {
+            "t": "spawn",
+            "kind": "agent",
+            "cols": cols,
+            "rows": rows,
+            "cwd": session.resume_at or os.path.expanduser("~"),
+            "provider": session.provider,
+            "session": session_id,
+        }
+        if session.has_transcript:
+            request["jsonl_path"] = str(session.jsonl_path)
+        if self.state.is_sandboxed(session_id):
+            bypass = self.state.get_setting("sandbox_bypass_permissions")
+            request["sandbox"] = True
+            request["permission_mode"] = "bypassPermissions" if bypass else ""
+            box = self.state.sandbox_box(session_id)
+            if box:
+                request["sandbox_box"] = box
+        return request
+
     def _session_starter(self) -> startsession_mod.SessionStarter:
         """The service's start_session (one per core: it holds the queue)."""
         starter = getattr(self, "_starter", None)

@@ -97,6 +97,8 @@ class LaunchCore:
     def _session_starter(self):
         return self.starter
 
+    resume_request = ServiceCore.resume_request
+
     def last(self) -> FakeSession:
         return self.sessions[max(self.sessions)].session
 
