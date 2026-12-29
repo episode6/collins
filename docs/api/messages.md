@@ -294,7 +294,7 @@ What the Collins service does for its own window's timing and its own test suite
 
 **Message types:** `focus.terminal`, `pty.show`, `close.nudge`, `close.end`, `shells`, `transcript.update`, `transcript.set`, `transcript.relocate`, `cwd.settle`, `shells.follow`, `finish.witness`, `baseline.absorb`, `baseline.cmdlines`, `restart.worktreeless`, `service.restart`, `cli.check`
 
-**State keys:** `process_baselines`, `resume_on_start`, `ptys`, `pty_next_id`, `inflight_copies`
+**State keys:** `process_baselines`, `resume_on_start`, `ptys`, `pty_next_id`, `inflight_copies`, `service_runs`, `interruptions`, `auto_resumed`
 
 **`service.status` fields:** `keeper`, `keeper_mismatch`, `keeper_unread`, `keeper_held`, `unkept`
 
@@ -4093,6 +4093,9 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `ptys` | map | no | The pty table, by app id. |
 | `pty_next_id` | map | no | The next pty id, by app id. |
 | `inflight_copies` | list | no | The tree copies `fs.paste` has in flight. |
+| `service_runs` | map | no | The service's last run, by app id. |
+| `interruptions` | map | no | The sessions that a crash, a reboot or a kill interrupted, by app id. |
+| `auto_resumed` | map | no | Session id to when the service last resumed it by itself. |
 | `notifications` | list | no | The notification history. Use the `notify.*` requests. |
 | `diff_notes` | map | no | Session id to the marks on its diff. Use `diff.set-notes`. |
 | `pending_diffs` | map | no | Session id to a `show_diff` asked for with nobody attached. |

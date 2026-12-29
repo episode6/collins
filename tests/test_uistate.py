@@ -6,6 +6,9 @@ service, cleaned on the way in (rule 5), written through `AppState` and
 its mirror alike."""
 
 import json
+import os
+import stat
+from pathlib import Path
 
 from collins import uistate
 
@@ -230,3 +233,60 @@ def test_the_service_refuses_a_write_of_the_old_key():
     from collins.state import SHARED_KEYS
 
     assert SHARED_KEYS["expanded_groups"].writable is False
+
+
+# -- a durable write --------------------------------------------------------------------
+
+
+def _watched(monkeypatch):
+    """What a write asks of the disk, in order: each sync by what its
+    descriptor is, and the rename."""
+    steps = []
+    sync, replace = os.fsync, Path.replace
+
+    def fsync(fd):
+        steps.append("sync directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "sync file")
+        return sync(fd)
+
+    def renamed(self, target):
+        steps.append("rename")
+        return replace(self, target)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(Path, "replace", renamed)
+    return steps
+
+
+def test_a_durable_write_is_synced_before_the_rename_and_its_directory_after(tmp_path, monkeypatch):
+    steps = _watched(monkeypatch)
+    path = tmp_path / "new" / "state.json"
+    uistate.write_json_atomic(path, {"a": 1}, durable=True)
+    assert steps == ["sync file", "rename", "sync directory"]
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+    steps.clear()
+    uistate.write_json_atomic(path, {"a": 2})
+    assert steps == ["rename"]
+
+
+def test_what_is_synced_is_the_whole_text(tmp_path, monkeypatch):
+    """A sync of a buffer Python still holds would keep an empty file."""
+    seen = []
+    monkeypatch.setattr(os, "fsync", lambda fd: seen.append(os.fstat(fd).st_size))
+    path = tmp_path / "state.json"
+    uistate.write_json_atomic(path, {"a": "x" * 50}, durable=True)
+    assert seen[0] == path.stat().st_size
+
+
+def test_a_directory_that_cannot_be_synced_costs_nothing_but_a_line(tmp_path, monkeypatch, caplog):
+    sync = os.fsync
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError("not here")
+        return sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    path = tmp_path / "state.json"
+    uistate.write_json_atomic(path, {"a": 1}, durable=True)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+    assert "could not be synced" in caplog.text

@@ -184,7 +184,10 @@ STATE_KEY_HOMES = {
     "prs": {"session_prs"},
     "background": {"session_forwards", "pending_detaches"},
     "tools": {"session_attachments", "diff_notes", "pending_diffs"},
-    "internal": {"process_baselines", "resume_on_start", "ptys", "pty_next_id", "inflight_copies"},
+    "internal": {
+        "process_baselines", "resume_on_start", "ptys", "pty_next_id", "inflight_copies", "service_runs",
+        "interruptions", "auto_resumed",
+    },
     "reach": {"reach_sessions"},
     "env": {"session_envs"},
 }

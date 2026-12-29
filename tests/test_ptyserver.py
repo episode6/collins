@@ -1362,6 +1362,59 @@ def test_only_an_agents_row_that_says_true_is_adopted_as_attached(server):
     assert said == [True] + [False] * 6
 
 
+def test_an_agents_row_says_cli_only_while_its_cli_is_up(server):
+    agent = server.get(server.spawn("agent", CAT, "/tmp", None, 80, 24))
+    assert "cli" not in server.recorder.rows[agent.id]
+    server.set_cli(agent, True)
+    assert server.recorder.rows[agent.id]["cli"] is True
+    written = len(server.recorder.calls)
+    server.set_cli(agent, True)
+    assert len(server.recorder.calls) == written  # nothing moved
+    server.set_cli(agent, False)
+    assert "cli" not in server.recorder.rows[agent.id]
+    written = len(server.recorder.calls)
+    server.set_cli(agent, False)
+    shell = server.get(server.spawn("shell", CAT, "/tmp", None, 80, 24))
+    server.set_cli(shell, True)
+    assert "cli" not in shell.row() and len(server.recorder.calls) == written + 1  # the spawn's
+
+
+def test_a_fork_under_its_origins_id_says_so_and_never_cli(server):
+    """Its `session` is the origin's: a `cli` beside it would say that the
+    origin ran."""
+    fork = server.get(server.spawn("agent", CAT, "/tmp", None, 80, 24, session="origin", fork=True))
+    assert [row["fork"] for pty, row in server.recorder.calls if pty == fork.id] == [True]
+    written = len(server.recorder.calls)
+    server.set_cli(fork, True)
+    assert fork.cli_runs is False and len(server.recorder.calls) == written
+    fork.cli_runs = True  # whatever set it
+    assert "cli" not in fork.row()
+    other = server.get(server.spawn("agent", CAT, "/tmp", None, 80, 24, session="origin"))
+    shell = server.get(server.spawn("shell", CAT, "/tmp", None, 80, 24, fork=True))
+    assert "fork" not in other.row() and "fork" not in shell.row()
+
+
+def test_an_adopted_agent_has_the_cli_and_the_fork_of_its_row(server):
+    rows = [
+        {"cli": True}, {"cli": 1}, {}, {"kind": "shell", "cli": True, "fork": True},
+        {"fork": True}, {"fork": True, "cli": True}, {"fork": 1, "cli": True},
+    ]
+    said = []
+    for number, row in enumerate(rows, 40):
+        child, master = keeper.spawn_on_pty(CAT, "/tmp", dict(os.environ), 80, 24)
+        try:
+            pty = server.adopt(number, master, child, {"kind": "agent", "cwd": "/tmp", **row})
+            written = server.recorder.rows[number]
+            assert written == pty.row()
+            assert (pty.cli_runs, pty.fork) == ("cli" in written, "fork" in written)
+            said.append((pty.cli_runs, pty.fork))
+        finally:
+            os.kill(child, signal.SIGKILL)
+            os.waitpid(child, 0)
+    no = (False, False)
+    assert said == [(True, False), no, no, no, (False, True), (False, True), (True, False)]
+
+
 def test_a_new_pty_never_takes_an_id_an_exited_or_an_adopted_one_had(server):
     """What an owner rests on: one whose pty is gone names nobody."""
     first = server.spawn("agent", ["true"], "/tmp", None, 80, 24)

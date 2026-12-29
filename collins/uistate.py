@@ -92,11 +92,13 @@ _BLOCK_DEFAULTS: dict[str, object] = {
 }
 
 
-def write_json_atomic(path: Path, payload: object) -> None:
+def write_json_atomic(path: Path, payload: object, durable: bool = False) -> None:
     """Write *payload* as JSON to *path* through a sibling temp file and a
     rename, so a crash mid-write leaves the old file whole. The file is this
     user's alone (a session's variables may hold a secret), also over one
-    that was not. The parent directory is created."""
+    that was not. The parent directory is created. With *durable* it is on
+    the disk when this returns, and so outlives a power loss a moment later:
+    the file is synced before the rename and its directory after it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     text = json.dumps(payload, indent=2, ensure_ascii=False)
@@ -104,7 +106,25 @@ def write_json_atomic(path: Path, payload: object) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         os.fchmod(fd, 0o600)  # one a crash left behind keeps the mode it had
         fh.write(text)
+        if durable:
+            fh.flush()
+            os.fsync(fd)
     tmp.replace(path)
+    if durable:
+        _sync_directory(path.parent)
+
+
+def _sync_directory(path: Path) -> None:
+    """The names in *path* onto the disk, a rename into it included. The file
+    is in place either way, so a failure is logged and no more."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        log.warning("%s could not be synced (%s)", path, exc)
 
 
 def _is_id(value: object) -> bool:

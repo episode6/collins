@@ -57,12 +57,13 @@ SERVICE_RECORDS = {
     "session_drafts", "new_chat_drafts", "process_baselines", "session_forwards",
     "pending_detaches", "ptys", "pty_next_id", "notifications", "settings",
     "diff_notes", "pending_diffs", "resume_on_start", "inflight_copies", "reach_sessions",
-    "session_envs", "archived_running_notified",
+    "session_envs", "archived_running_notified", "service_runs", "interruptions", "auto_resumed",
 }
 # Not in a v0.1.4 file.
 NEW_SERVICE_RECORDS = {
     "service_id", "ptys", "pty_next_id", "diff_notes", "pending_diffs", "resume_on_start",
-    "inflight_copies", "reach_sessions", "session_envs", "archived_running_notified",
+    "inflight_copies", "reach_sessions", "session_envs", "archived_running_notified", "service_runs",
+    "interruptions", "auto_resumed",
 }
 
 # Device settings added since v0.1.4 (not in its file): the quit dialog's
@@ -453,10 +454,10 @@ def test_a_downgrade_and_upgrade_keeps_what_the_old_build_could_not_know(app_sta
 def test_a_crash_between_the_two_writes_loses_nothing(app_state, v014, monkeypatch):
     real = uistate.write_json_atomic
 
-    def fail_on_state(path, payload):
+    def fail_on_state(path, payload, durable=False):
         if path == app_state._STATE_FILE:
             raise OSError("disk full")
-        real(path, payload)
+        real(path, payload, durable)
 
     monkeypatch.setattr(uistate, "write_json_atomic", fail_on_state)
     crashed = app_state.AppState(migrate=True)
