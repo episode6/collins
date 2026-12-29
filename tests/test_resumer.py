@@ -223,17 +223,20 @@ def rig(app_state, tmp_path, caplog):
         know(n)
     later: list = []  # readings the test lands itself, once `rig.hold` is set
 
-    def wrote(n, minutes_ago=0.0, working=False):
-        """Session *n*'s transcript; how long before `NOW` it was last written."""
+    def wrote(n, minutes_ago=0.0, working=False, waiting=0):
+        """Session *n*'s transcript; how long before `NOW` it was last written,
+        and how many background commands it has out."""
         path = tmp_path / f"{sid(n)}.jsonl"
         kind = {"type": "assistant"} if working else {"type": "attachment"}
         at = datetime.fromtimestamp(NOW - minutes_ago * 60, timezone.utc)
-        path.write_text(json.dumps({**kind, "timestamp": at.isoformat()}) + "\n")
+        out = [{"type": "user", "toolUseResult": {"backgroundTaskId": f"b{task}"}} for task in range(waiting)]
+        lines = [*out, {**kind, "timestamp": at.isoformat()}]
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
         return path.stat().st_size
 
-    def owed(n, minutes_ago=5.0, **more):
-        """An entry whose session was at work when it went down."""
-        size = wrote(n, minutes_ago, working=True)
+    def owed(n, minutes_ago=5.0, working=True, waiting=0, **more):
+        """An entry whose session was at work when it went down, or was waiting."""
+        size = wrote(n, minutes_ago, working, waiting)
         return {"session": sid(n), "state": "pending", "size": size, **more}
 
     def plan(*entries, found=NOW - 30, **more):
@@ -435,14 +438,15 @@ def test_a_plan_that_had_its_most_starts_no_more(rig):
 # -- the order ------------------------------------------------------------------------------
 
 
-def test_who_was_at_work_first_then_the_newest_then_those_nothing_is_known_of(rig):
+def test_who_was_at_work_first_then_who_waited_then_the_newest_then_those_nothing_is_known_of(rig):
     sizes = {
         1: rig.wrote(1, 5), 2: rig.wrote(2, 50, working=True), 3: rig.wrote(3, 1),
-        4: rig.wrote(4, 40, working=True), 6: rig.wrote(6, 0, working=True) + 1,  # shorter than it was
+        4: rig.wrote(4, 40, working=True, waiting=1), 7: rig.wrote(7, 90, waiting=1),
+        8: rig.wrote(8, 80, waiting=3), 6: rig.wrote(6, 0, working=True) + 1,  # shorter than it was
     }
     entries = [{"session": sid(n), "state": "pending", "size": size} for n, size in sizes.items()]
     rig.run(5, *entries)
-    assert rig.core.order() == [sid(n) for n in (4, 2, 3, 1, 5, 6)]
+    assert rig.core.order() == [sid(n) for n in (4, 2, 8, 7, 3, 1, 5, 6)]
 
 
 def test_transcripts_that_take_too_long_are_not_waited_for(rig):
@@ -1136,7 +1140,7 @@ def test_one_that_was_at_work_is_asked_to_go_on_once(going_on):
 @pytest.mark.parametrize("setting", ["reopen", "off"])
 def test_only_continue_asks(rig, setting):
     rig.state.set_setting(crashresume.SETTING, setting)
-    rig.run(rig.owed(1), {**rig.owed(2), "state": "running"})
+    rig.run(rig.owed(1), {**rig.owed(2), "state": "running"}, rig.owed(3, working=False, waiting=1))
     assert rig.core.sent == [] and len(rig.core.told) == 1 and rig.left() is None
 
 
@@ -1155,9 +1159,10 @@ def test_who_is_owed_nothing(going_on):
     rig.state.set_archived(sid(7), True)
     rig.core.answers = {sid(8): "no"}
     entries = [idle, no_size, no_time, rig.owed(4, day), rig.owed(5, day - 2)]
-    rig.run(*entries, *(rig.owed(n) for n in (6, 7, 8)))
-    assert [int(who[:8], 16) for _at, who, _text in rig.core.sent] == [5]
-    assert rig.settled == {5: "sent"}
+    waited = [rig.owed(n, age, working=False, waiting=1) for n, age in ((9, day), (10, day - 2))]
+    rig.run(*entries, *waited, *(rig.owed(n) for n in (6, 7, 8)))
+    assert [int(who[:8], 16) for _at, who, _text in rig.core.sent] == [5, 10]
+    assert rig.settled == {5: "sent", 10: "sent"}
 
 
 def test_with_the_transcripts_not_read_in_time_nobody_is_asked(going_on):
@@ -1762,14 +1767,14 @@ def test_one_that_runs_already_when_a_plan_is_taken_up_is_owed_nothing(going_on,
     One that was idle is owed nothing to begin with."""
     rig = going_on
     if stamped:
-        rig.state.set_auto_resumed({sid(1): NOW - 60})
-    for n in (1, 3):
+        rig.state.set_auto_resumed({sid(1): NOW - 60, sid(4): NOW - 60})
+    for n in (1, 3, 4):
         rig.core.spawn(sid(n))
     idle = {"session": sid(3), "state": "pending", "size": rig.wrote(3, 5)}
-    rig.run(rig.owed(1), 2, idle)
-    assert rig.core.sent == [] and rig.settled == {1: "unsent (restarted)"}
+    rig.run(rig.owed(1), 2, idle, rig.owed(4, working=False, waiting=1))
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (restarted)", 4: "unsent (restarted)"}
     resumed_2 = ("Sessions resumed after the machine went down unexpectedly (1): task 2", False)
-    assert rig.core.told == [resumed_2, NOT_ASKED_1]
+    assert rig.core.told == [resumed_2, ("Resumed, but not asked to go on (2): task 1, task 4", False)]
 
 
 def test_one_that_was_idle_is_not_said_to_be_held(going_on):
@@ -1808,6 +1813,58 @@ def test_a_launch_is_stamped_once(going_on):
     before = rig.state.get_auto_resumed()
     rig.clock.advance(600_000)
     assert len(rig.core.sent) == 1 and rig.state.get_auto_resumed() == before
+
+
+# -- background work it was waiting on ------------------------------------------------------
+
+
+def lost(*tasks) -> dict:
+    """What the CLI says of those as it comes up again."""
+    text = "".join(f"<task-id>{task}</task-id><status>stopped</status>" for task in tasks)
+    return {**NOTE, "message": {"role": "user", "content": text}}
+
+
+@pytest.mark.parametrize("whose", ["ours", "a client's"])
+def test_one_that_waited_on_background_work_is_asked_on_the_same_terms(grows, whose):
+    """In words of its own. What the CLI says of the lost tasks comes after the
+    length it had, so it was waiting still; and it is nobody's word."""
+    rig = grows
+    rig.plan(rig.owed(1, working=False, waiting=2))
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    if whose == "a client's":
+        rig.core.spawn(sid(1))
+        rig.grow(lost("b0", "b1"))
+    rig.clock.advance(500)
+    if whose == "ours":
+        rig.grow(lost("b0", "b1"))
+    rig.clock.advance(600_000)
+    [(at, who, text)] = rig.core.sent
+    facts = crashresume.TranscriptFacts(working=False, waiting=2, last_at=NOW - 300)
+    assert who == sid(1) and text == crashresume.message("crash", facts, NOW + at)
+    assert "waiting for background work that had not reported back (2, by" in text
+    assert rig.settled == {1: "sent"} and rig.core.told[-1] == ASKED_1
+    # Stamped as any other: whoever opens it after the next crash, it is held.
+    rig.core.sessions.clear()
+    opened(rig, rig.owed(1, working=False, waiting=1))
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.settled == {1: "unsent (held)"}
+
+
+def test_one_that_was_at_work_with_background_work_out_is_told_that_it_was_at_work(going_on):
+    rig = going_on
+    rig.run(rig.owed(1, waiting=2))
+    [(_at, _who, text)] = rig.core.sent
+    assert text.endswith("\n\nThen pick up where you left off.")
+
+
+def test_one_whose_background_work_is_accounted_for_is_owed_nothing(grows):
+    """Lost in an earlier crash, and said to be by the resume after that."""
+    rig = grows
+    entry = rig.owed(1, working=False, waiting=2)
+    rig.grow(lost("b0", "b1"))
+    rig.run({**entry, "size": rig.store.known[sid(1)].jsonl_path.stat().st_size})
+    assert rig.outcomes() == {1: "resumed"} and rig.settled == {} and rig.core.sent == []
 
 
 # -- the stop ----------------------------------------------------------------------------------------------

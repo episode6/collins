@@ -80,8 +80,8 @@ KEEPER_STARTED_CLEAN = "started-clean"  # started here; the last one ended in or
 KEEPER_NONE = "none"  # none is attached
 
 # The setting, and what a start does with the sessions an interruption took:
-# nothing, resume them, or resume them and tell those that were working to go on
-# (`message`).
+# nothing, resume them, or resume them and tell those that were working, or waiting
+# on background work, to go on (`message`).
 SETTING = "resume_interrupted_sessions"
 OFF = "off"
 REOPEN = "reopen"
@@ -398,6 +398,11 @@ _SYNTHETIC = "<synthetic>"
 _TURN_ORIGINS = ("human", "task_notification")
 # How much a transcript may have grown for what was added to be read.
 TAIL_MAX = 256 * 1024
+# The background tasks a transcript speaks of: how many open ones are counted, and
+# how a notification names the one it is about.
+_TASKS_MAX = 4096
+_TASK_ID_MAX = 64
+_TASK_ID_RE = re.compile(rf"<task-id>([^<]{{1,{_TASK_ID_MAX}}})</task-id>")
 
 
 @dataclass(frozen=True)
@@ -405,7 +410,7 @@ class TranscriptFacts:
     """What a transcript said when its session went down."""
 
     working: bool  # a turn was open: started by somebody, or written in by the agent
-    waiting: int = 0  # background work it was waiting on (not read yet)
+    waiting: int = 0  # background tasks that had not reported back (`_Tasks`)
     last_at: float | None = None  # when its last record was written
 
 
@@ -414,11 +419,12 @@ def transcript_facts(path: str | os.PathLike | None, size: int | None) -> Transc
     session (`TranscriptFacts`): the length it had at the start that found the
     interruption, so that nothing the resumed CLI or a person writes counts.
     None with no *size*, for a file that can't be read, and for one that is
-    shorter now. Every way this can be wrong is toward "not working"."""
+    shorter now. Every way `working` can be wrong is toward False."""
     if path is None or size is None:
         return None
     working = False
     last_at = None
+    tasks = _Tasks()
     try:
         with open(path, "rb") as fh:
             if os.fstat(fh.fileno()).st_size < size:
@@ -427,11 +433,69 @@ def transcript_facts(path: str | os.PathLike | None, size: int | None) -> Transc
                 if record.get("isSidechain"):
                     continue
                 working = _working_after(record, working)
+                tasks.read(record)
                 stamp = _epoch(record.get("timestamp"))
                 last_at = last_at if stamp is None else stamp
     except OSError:
         return None
-    return TranscriptFacts(working=working, last_at=last_at)
+    return TranscriptFacts(working=working, waiting=len(tasks.open), last_at=last_at)
+
+
+class _Tasks:
+    """The background commands and subagents that a transcript started and that had
+    not reported back, by the shapes Claude Code 2.1.358 writes (spec §2.6). A record
+    of another shape counts nothing. A miss among the starts is one message fewer; one
+    among the ends sends a message to a session that had lost nothing, so all four
+    ways a task ends are read."""
+
+    def __init__(self) -> None:
+        self.open: dict[str, None] = {}  # their ids, the oldest first
+
+    def read(self, record: Mapping) -> None:
+        kind = record.get("type")
+        if kind == "user":
+            result = record.get("toolUseResult")
+            if isinstance(result, dict):
+                if (started := self._started(result)) is not None:
+                    self.open.pop(started, None)
+                    self.open[started] = None
+                    if len(self.open) > _TASKS_MAX:
+                        del self.open[next(iter(self.open))]
+                stopped = result.get("task_id")  # by the agent, with TaskStop
+                if isinstance(stopped, str) and "task_type" in result:
+                    self.open.pop(stopped, None)
+            message = record.get("message")
+            if isinstance(message, dict) and (
+                _is_task_notification(record) or record.get("turnOrigin") == "task_notification"
+            ):
+                self._ended(_text(message.get("content")))
+        elif kind == "attachment":  # it ended during a turn
+            attachment = record.get("attachment")
+            if (
+                isinstance(attachment, dict) and attachment.get("type") == "queued_command"
+                and attachment.get("commandMode") == "task-notification"
+            ):
+                self._ended(_text(attachment.get("prompt")))
+        elif kind == "queue-operation" and record.get("operation") == "enqueue":
+            text = record.get("content")
+            # One that dies with the CLI is written as killed too, but not by the
+            # user: it is the very task that was lost.
+            if isinstance(text, str) and (
+                "<status>completed</status>" in text or "<status>failed</status>" in text
+                or ("<status>killed</status>" in text and "stopped by the user" in text)
+            ):
+                self._ended(text)
+
+    @staticmethod
+    def _started(result: Mapping) -> str | None:
+        task = result.get("backgroundTaskId")  # a command
+        if not task and result.get("status") == "async_launched":
+            task = result.get("agentId")  # a subagent
+        return task if isinstance(task, str) and 0 < len(task) <= _TASK_ID_MAX else None
+
+    def _ended(self, text: str) -> None:
+        for task in _TASK_ID_RE.findall(text):
+            self.open.pop(task, None)
 
 
 @dataclass(frozen=True)
@@ -474,15 +538,16 @@ def _is_said(record: Mapping) -> bool:
     if record.get("type") != "user":
         return record.get("type") == "assistant"
     message = record.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    blocks = content if isinstance(content, list) else []
-    return not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks)
+    return not (isinstance(message, dict) and _has_tool_result(message.get("content")))
 
 
 def _is_lost_task_note(record: Mapping) -> bool:
+    return record["type"] == "user" and _is_task_notification(record) and "turnOrigin" not in record
+
+
+def _is_task_notification(record: Mapping) -> bool:
     origin = record.get("origin")
-    ours = isinstance(origin, dict) and origin.get("kind") == "task-notification"
-    return record["type"] == "user" and ours and "turnOrigin" not in record
+    return isinstance(origin, dict) and origin.get("kind") == "task-notification"
 
 
 def _records(fh, size: int) -> Iterable[dict]:
@@ -519,20 +584,29 @@ def _working_after(record: Mapping, working: bool) -> bool:
     if kind != "user" or record.get("isMeta"):
         return working
     content = message.get("content")
-    if isinstance(content, str):
-        text = content
-    elif isinstance(content, list):
-        blocks = [block for block in content if isinstance(block, dict)]
-        if any(block.get("type") == "tool_result" for block in blocks):
-            return working
-        text = " ".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
-    else:
+    if not isinstance(content, (str, list)) or _has_tool_result(content):
         return working
-    if text.startswith(_INTERRUPTED):
+    if _text(content).startswith(_INTERRUPTED):
         return False
     if record.get("isCompactSummary"):
         return working
     return True if record.get("turnOrigin") in _TURN_ORIGINS else working
+
+
+def _has_tool_result(content: object) -> bool:
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == "tool_result" for block in content
+    )
+
+
+def _text(content: object) -> str:
+    """What a message's content says: a string, or the text blocks of a list."""
+    if isinstance(content, str):
+        return content
+    blocks = content if isinstance(content, list) else []
+    return " ".join(
+        block["text"] for block in blocks if isinstance(block, dict) and isinstance(block.get("text"), str)
+    )
 
 
 def _epoch(value: object) -> float | None:
@@ -571,14 +645,23 @@ happened.
 - A login may need the person: if gh or another tool says it is not logged in, stop and say \
 so; do not work around it.
 
-Then pick up where you left off."""
+{go_on}"""
+_GO_ON = "Then pick up where you left off."
+_GO_ON_WAITING = """\
+You had finished your turn and were waiting for background work that had not reported back \
+({n}, by Collins' count). It was stopped with everything else and will not report. Check \
+whether each had finished, start again what is still needed, and then pick up where you left \
+off."""
 
 
 def message(kind: str, facts: TranscriptFacts, now: float) -> str:
-    """What a session that was at work is told once it runs again. Read by the
-    model, so in English and never translated. It says what happened and what to
-    look at first, and puts no limit on what the agent does next."""
-    return _MESSAGE.format(what=_WHAT[kind], last=_when(facts.last_at), now=_when(now))
+    """What a session that was at work, or had ended its turn to wait on background
+    work, is told once it runs again. Read by the model, so in English and never
+    translated. It says what happened and what to look at first, and puts no limit
+    on what the agent does next."""
+    waited = not facts.working and facts.waiting > 0
+    go_on = _GO_ON_WAITING.format(n=facts.waiting) if waited else _GO_ON
+    return _MESSAGE.format(what=_WHAT[kind], last=_when(facts.last_at), now=_when(now), go_on=go_on)
 
 
 def _when(moment: float) -> str:
