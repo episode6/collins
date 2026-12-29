@@ -204,7 +204,9 @@ def test_the_shipped_unit_is_the_specs_text():
     """Spec §3.10's unit, decision D52: `KillMode=process`, so a stop or a
     restart signals the service alone and the CLI's background daemon and
     its /bg agents outlive it; `Type=notify` for READY=1; restarted on a
-    failure only, never enabled by the package."""
+    failure only, never enabled by the package. `After=` the keeper's, so a
+    shutdown stops the service first: its rows still say which sessions ran
+    (resume-after-crash.md, §2.3)."""
     from pathlib import Path
 
     unit = (Path(__file__).resolve().parent.parent / "data" / desktopentry.UNIT).read_text()
@@ -212,6 +214,7 @@ def test_the_shipped_unit_is_the_specs_text():
     assert lines == [
         "[Unit]",
         "Description=Collins session service",
+        "After=collins-keeper.service",
         "[Service]",
         "Type=notify",
         "ExecStart=/usr/bin/collins-service",
