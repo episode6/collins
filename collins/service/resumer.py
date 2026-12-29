@@ -30,8 +30,9 @@ clients doing the same. So:
 **The person is told once the last entry is settled** (`_tell`): a row of the
 notification history for each thing that became of the sessions, which also runs
 the `notify_command` when no window is there, and always for the ones the loop guard
-left stopped (`ServiceCore._interrupted_notify`). Not of a session that was archived
-or is gone. One that turns out to have no sandbox after that is told of by itself.
+left stopped (`ServiceCore._interrupted_notify`). Not of a session the person has
+dealt with: one opened by a client first (`running`), or archived or gone by the time
+the row is made. One that turns out to have no sandbox after that is told of by itself.
 
 The plan stays in the state, saved after every step, until that is done. A service
 that stops or dies meanwhile leaves it to the next one, which goes on with what is
@@ -76,7 +77,9 @@ STOPPED_MSGIDS = {  # with the setting off
     CRASH: N_("Sessions stopped when the machine went down unexpectedly ({n}): {names}"),
     KILLED: N_("Sessions stopped when their processes were killed ({n}): {names}"),
 }
-HELD_MSGID = N_("Stopped again soon after an automatic resume, and left stopped ({n}): {names}")
+HELD_MSGID = N_(
+    "Sessions stopped again soon after an automatic resume, and left stopped ({n}): {names}"
+)
 NOT_RESUMED_MSGID = N_("Not resumed automatically ({n}): {names}")
 # Why a session was skipped, of the reasons that `NOT_RESUMED_MSGID` is said for.
 NOT_RESUMED_WHYS = ("agent", "cap", "stale")
@@ -239,7 +242,10 @@ class Resumer:
         summary = ", ".join(f"{n} {said}" for said, n in count.items()) or "nothing to resume"
         log.warning("interruption (%s): done: %s", self._plan["kind"], summary)
         if not self._plan["told"]:
-            self._tell()
+            try:
+                self._tell()
+            except Exception:
+                log.exception("the person could not be told of the interrupted sessions")
             self._plan["told"] = True
             self._save()
         try:
@@ -260,7 +266,7 @@ class Resumer:
         resumed, stopped, held, left_out = [], [], [], []
         for entry in self._plan["entries"]:
             state, why = entry["state"], entry.get("why")
-            if state in (RESUMED, RUNNING):
+            if state == RESUMED:
                 resumed.append(entry)
             elif state == HELD:
                 held.append(entry)
@@ -274,9 +280,11 @@ class Resumer:
         self._say(NOT_RESUMED_MSGID, left_out)
 
     def _say(self, msgid: str, entries: list[dict], always: bool = False) -> None:
-        if not entries:
-            return
+        """The row, of those of *entries* that are there still, if any is."""
         try:
+            entries = [entry for entry in entries if not self._none_to_resume(entry)]
+            if not entries:
+                return
             names = ", ".join(self._name(entry["session"]) for entry in entries[:NAMES_MAX])
             if len(entries) > NAMES_MAX:
                 names += ", …"
@@ -287,8 +295,7 @@ class Resumer:
     def _name(self, session_id: str) -> str:
         """What the sidebar calls the session, on one line and cut short."""
         store = self._core.store
-        session = store.get_session(session_id)
-        name = store.display_name(session) if session is not None else ""
+        name = store.display_name(store.get_session(session_id))
         return " ".join(name.split())[:NAME_MAX].rstrip() or session_id[:8]
 
     # -- what needs no launch --------------------------------------------------------
@@ -352,17 +359,22 @@ class Resumer:
         session = self._core.store.get_session(entry["session"])
         return session is None or not session.has_transcript
 
-    def _put_away(self, entry: dict) -> bool:
-        """Whether the session is none to resume any more: archived, itself or
-        with its project, or with no transcript."""
+    def _none_to_resume(self, entry: dict) -> str:
+        """Why the session is none to resume any more, or "": archived, itself
+        or with its project, or gone, with no transcript."""
         state = self._core.state
         session = self._core.store.get_session(entry["session"])
         if state.is_archived(entry["session"]) or (
             session is not None and state.is_project_archived(session.project_name)
         ):
-            self._set(entry, SKIPPED, "archived")
-        elif self._gone(entry):
-            self._set(entry, SKIPPED, "gone")
+            return "archived"
+        return "gone" if self._gone(entry) else ""
+
+    def _put_away(self, entry: dict) -> bool:
+        """Whether the session is none to resume any more; its entry then says so."""
+        why = self._none_to_resume(entry)
+        if why:
+            self._set(entry, SKIPPED, why)
         return entry["state"] != PENDING
 
     def _leave(self, entries: list[dict], why: str) -> None:

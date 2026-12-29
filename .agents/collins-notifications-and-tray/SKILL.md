@@ -212,8 +212,8 @@ flag one-for-one), `update` (a newer Collins; no session), `web` (the web
 interface paired a phone or paused pairing; no session, posted by the service
 alone, delivered as a message is; its title is a msgid too, which the mirror
 translates), `interrupted` (what became of the sessions a crash or a reboot took,
-posted by the resumer once it is through, a row for each outcome and none for an
-archived or gone one; treated as `web` at every site, through `SERVICE_WORDS`). A *message* with no session is a tab's with no
+posted by the resumer once it is through, a row for each outcome and none for a
+session the person dealt with: `running`, archived or gone by then; treated as `web` at every site, through `SERVICE_WORDS`). A *message* with no session is a tab's with no
 id yet and `RemoteNotifications._is_news` never announces it, which is why these
 have kinds. Their desktop notifications are sent under the row's id and
 withdrawn when the row is read (`App._unread_words`). Focus states from

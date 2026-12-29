@@ -588,7 +588,7 @@ def test_no_box_for_a_pty_that_a_client_has_replaced_says_nothing(rig):
 # -- what the person is told --------------------------------------------------------------------------
 
 
-KILLED_AGAIN = "Stopped again soon after an automatic resume, and left stopped"
+KILLED_AGAIN = "Sessions stopped again soon after an automatic resume, and left stopped"
 
 
 @pytest.mark.parametrize("kind, resumed, stopped", [
@@ -600,7 +600,7 @@ KILLED_AGAIN = "Stopped again soon after an automatic resume, and left stopped"
      "Sessions stopped when their processes were killed"),
 ])
 def test_a_row_for_what_became_of_them_by_kind(rig, kind, resumed, stopped):
-    rig.run(1, {"session": sid(2), "state": "running"}, kind=kind)
+    rig.run(1, 2, kind=kind)
     assert rig.core.told == [(f"{resumed} (2): task 1, task 2", False)]
     rig.core.told.clear()
     rig.state.set_setting(crashresume.SETTING, "off")
@@ -619,7 +619,7 @@ def test_each_outcome_has_its_one_row(rig):
     unsaved = {"session": sid(9), "state": "failed", "why": "unsaved"}
     rig.run(1, 2, 3, 4, 5, 6, agent, cap, unsaved)
     assert rig.core.told == [
-        ("Sessions resumed after the machine went down unexpectedly (2): task 1, task 6", False),
+        ("Sessions resumed after the machine went down unexpectedly (1): task 1", False),
         (f"{KILLED_AGAIN} (1): task 2", True),
         ("Not resumed automatically (4): task 5, task 7, task 8, …", False),
     ]
@@ -640,6 +640,29 @@ def test_nobody_is_told_of_what_was_put_away_or_is_gone(rig, setting):
     assert rig.core.told == [] and rig.left() is None
 
 
+def test_nobody_is_told_of_a_session_they_opened_themselves(rig):
+    rig.run({"session": sid(1), "state": "running"})
+    assert rig.core.told == [] and rig.left() is None
+
+
+@pytest.mark.parametrize("settled", [
+    {"state": "resumed"}, {"state": "held"}, {"state": "failed", "why": "refused"},
+    {"state": "skipped", "why": "cap"}, {"state": "skipped", "why": "off"},
+])
+def test_one_put_away_since_it_was_settled_is_in_no_row(rig, settled):
+    """By an earlier start, say: only `pending` entries are looked at again."""
+    rig.state.set_archived(sid(1), True)
+    rig.know(2, project_name="shelved")
+    rig.state.set_project_archived("shelved", True)
+    del rig.store.known[sid(3)]
+    away = [{"session": sid(n), **settled} for n in (1, 2, 3)]
+    rig.run(*away)
+    assert rig.core.told == [] and rig.left() is None
+    rig.run(*away, {"session": sid(4), **settled})
+    [(text, _always)] = rig.core.told
+    assert text.endswith("(1): task 4")
+
+
 def test_switched_off_meanwhile_both_are_told_of(rig):
     rig.plan(1, 2)
     rig.start()
@@ -658,11 +681,11 @@ def test_names_are_one_line_cut_short_and_three_at_most(rig):
     done = [{"session": sid(n), "state": "resumed"} for n in (1, 2, 3)]
     head = "Sessions resumed after the machine went down unexpectedly"
     rig.run(*done)
-    assert rig.core.told == [(f"{head} (3): a title of {{n}} lines, {'x' * 39}, {sid(3)[:8]}", False)]
+    three = f"a title of {{n}} lines, {'x' * 39}, {sid(3)[:8]}"
+    assert rig.core.told == [(f"{head} (3): {three}", False)]
     rig.core.told.clear()
-    del rig.store.known[sid(2)]  # since it was resumed
     rig.run(*done, {"session": sid(4), "state": "resumed"})
-    assert rig.core.told[0][0].endswith(f"(4): a title of {{n}} lines, {sid(2)[:8]}, {sid(3)[:8]}, …")
+    assert rig.core.told == [(f"{head} (4): {three}, …", False)]
 
 
 def test_a_plan_is_told_once(rig):
@@ -694,6 +717,19 @@ def test_a_row_that_cannot_be_posted_costs_that_row(rig, caplog):
     rig.run(1, 2)
     assert rig.core.told == [(f"{KILLED_AGAIN} (1): task 2", True)]
     assert "could not be told" in caplog.text and rig.left() is None
+
+
+def test_telling_that_fails_altogether_ends_the_plan_all_the_same(rig, monkeypatch, caplog):
+    kept = []
+    real = rig.state.set_interruption
+    monkeypatch.setattr(
+        rig.state, "set_interruption",
+        lambda app_id, plan: (kept.append(plan and plan["told"]), real(app_id, plan)),
+    )
+    monkeypatch.setattr(resumer.Resumer, "_tell", lambda self: 1 / 0)
+    rig.run(1)
+    assert kept[-2:] == [True, None] and rig.left() is None
+    assert rig.outcomes() == {1: "resumed"} and "could not be told" in caplog.text
 
 
 def no_box_yet(rig):

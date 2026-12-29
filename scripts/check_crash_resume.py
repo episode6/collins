@@ -321,7 +321,7 @@ try:
     boot("boot-3")
     check("the plan is worked through", settled(), plan())
     check("a session resumed a moment ago stays stopped", clis(one) == [] and rows() == {}, rows())
-    held = "Stopped again soon after an automatic resume, and left stopped (1): build it"
+    held = "Sessions stopped again soon after an automatic resume, and left stopped (1): build it"
     check("and is said to be", news()[1:] == [("Collins", "", held, False)], news())
     check("its stamp stands", on_disk().get("auto_resumed", {}).get(one) == stamp, on_disk().get("auto_resumed"))
 

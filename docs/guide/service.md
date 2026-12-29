@@ -263,7 +263,8 @@ default, or *Off*, which leaves them all stopped.
 **Collins tells you what became of them**, in the
 [notification history](./features#knowing-what-s-happening): how many were resumed, stopped
 (with *Off*), left stopped because they went down again, or not resumed for some
-other reason, with the names of the first three. The next window announces it, once.
+other reason, with the names of the first three. One you opened, archived or
+deleted yourself by then is not among them. The next window announces it, once.
 With no window attached it goes to the
 [notification command](./features#knowing-what-s-happening) too, as kind `interrupted`; the
 sessions left stopped because they went down again go there even when one is, since

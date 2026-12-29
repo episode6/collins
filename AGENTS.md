@@ -131,6 +131,7 @@ to the next start, a keeper that can't be read leaves it waiting with the rows, 
 one over an hour old when it is taken up starts nothing. **The person is told once
 the last entry is settled**: a notification of kind `interrupted`, no session, for
 each thing that became of them (`resumer`'s msgids, `ServiceCore._interrupted_notify`),
+naming no session a client opened first or that is archived or gone by then,
 a word of the service's own as the web interface's is. The one on sessions the guard
 left stopped runs the `notify_command` whoever is attached (`sink(always=True)`), and
 no other row does.

@@ -153,7 +153,9 @@ def is_active(unit: str = UNIT) -> bool | None:
 def is_enabled(unit: str = UNIT) -> bool | None:
     """Whether systemd starts *unit* by itself; None when systemctl cannot say
     (none, no user manager to ask, no answer in `ENABLED_TIMEOUT_S`). Any state
-    it names that is not ``enabled`` is a no, a unit it does not know included."""
+    it names that is not ``enabled`` is a no: ``enabled-runtime`` too, which is
+    over at the next boot. So is a unit it does not know where it names that
+    (``not-found``); a systemd that prints nothing on stdout then reads as None."""
     if shutil.which("systemctl") is None:
         return None
     try:

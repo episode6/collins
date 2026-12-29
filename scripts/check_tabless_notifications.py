@@ -69,12 +69,13 @@ RPC = f"{E2E}/rpc"  # the request / reply files between this script and the stub
 NO_ID = f"{E2E}/no-id"  # while this file is there the stub writes no transcript
 ARCHIVED = str(uuid.uuid4())  # an old session of the repo, archived later on
 MOVED = str(uuid.uuid4())  # another, which goes on as the session under test
+LEFT = str(uuid.uuid4())  # a third, nobody's business until a crash takes it
 
 for path in (f"{E2E}/projects", f"{E2E}/chats", BIN, RPC, REPO):
     os.makedirs(path, exist_ok=True)
 _FOLDER = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
 os.makedirs(_FOLDER)
-for old in (ARCHIVED, MOVED):
+for old in (ARCHIVED, MOVED, LEFT):
     with open(f"{_FOLDER}/{old}.jsonl", "w", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": old,
                              "timestamp": "2026-12-01T09:00:00.000Z",
@@ -644,7 +645,8 @@ def script():
     with open(STATE, encoding="utf-8") as fh:
         state = json.load(fh)
     state["interruptions"] = interruption(
-        {"session": MOVED, "state": "pending"}, {"session": ARCHIVED, "state": "failed", "why": "refused"},
+        {"session": MOVED, "state": "pending"}, {"session": LEFT, "state": "failed", "why": "refused"},
+        {"session": ARCHIVED, "state": "failed", "why": "refused"},  # archived since: in no row
     )
     state["auto_resumed"] = {MOVED: time.time() - 600}
     with open(STATE, "w", encoding="utf-8") as fh:
@@ -657,7 +659,7 @@ def script():
           (ran(), announced[before:]))
     yield from until(lambda: len(ran()) > ran_before and len(announced) == before + 2, 15)
     yield 500
-    held = "Stopped again soon after an automatic resume, and left stopped (1): long done"
+    held = "Sessions stopped again soon after an automatic resume, and left stopped (1): long done"
     check("with it there, the command runs for the session left stopped alone",
           ran()[ran_before:] == [f"interrupted|Collins|{held}"], ran())
     news = [center.get(row_id) for row_id in announced[before:]]
