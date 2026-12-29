@@ -267,7 +267,7 @@ def test_what_an_entry_should_not_carry_is_left_out():
 
 def test_a_service_run_is_read_whole_or_not_at_all():
     for good in (run(), run(stopped=NOW), run(keeper=None), run(boot="")):
-        assert crashresume.clean_service_run({**good, "more": 1}) == good
+        assert crashresume.clean_service_run({**good, "more": 1}) == {**good, "ended": []}
     for junk in (
         None, [], {}, {**run(), "boot": None}, {**run(), "boot": "x" * 65}, {**run(), "boot": "a\nb"},
         {**run(), "started": "1"}, {**run(), "stopped": -1}, {**run(), "stopped": None},
@@ -275,6 +275,15 @@ def test_a_service_run_is_read_whole_or_not_at_all():
         {**run(), "keeper": [42, True]},
     ):
         assert crashresume.clean_service_run(junk) is None, junk
+
+
+def test_the_sessions_a_run_ended_are_ids_and_so_many():
+    many = [sid(n) for n in range(crashresume.PLAN_MAX + 5)]
+    for raw, kept in (
+        ([sid(1), "x", 3, None, sid(2), sid(1)], [sid(1), sid(2)]), (many, many[: crashresume.PLAN_MAX]),
+        (None, []), ({sid(1): 1}, []), (sid(1), []),
+    ):
+        assert crashresume.clean_service_run({**run(), "ended": raw})["ended"] == kept
 
 
 def test_the_stamps_are_bounded_and_forgotten_after_the_window():

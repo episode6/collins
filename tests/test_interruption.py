@@ -9,6 +9,7 @@ import os
 import shutil
 import signal
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_keeper import ENV, KeeperProcess, kill_child, make_server, pump
@@ -66,10 +67,11 @@ def last(app_state, projects_dir, tmp_path):
         wrote: list[tuple] = []
         saves: list[bool] = []  # each save of it, and whether it was durable
 
-        def left(self, *rows, boot=LAST_BOOT, stopped=0.0, app=APP):
+        def left(self, *rows, boot=LAST_BOOT, stopped=0.0, app=APP, ended=()):
             for number, row in enumerate(rows, 1):
                 self.state.set_pty(app, number, row)
-            self.state.set_service_run(app, boot=boot, started=1000.0, stopped=stopped, keeper=[42, 7])
+            run = {"boot": boot, "started": 1000.0, "stopped": stopped, "keeper": [42, 7]}
+            self.state.set_service_run(app, **run, ended=list(ended))
 
         def start(self, boot=BOOT, word=crashresume.KEEPER_STARTED_CLEAN, client=None):
             self.state = app_state.AppState()
@@ -111,7 +113,7 @@ def test_the_plan_is_on_the_disk_before_the_rows_go(last):
     # Each once, in this order, with no row gone before the plan was written;
     # the four rows are one save, and it needs no sync.
     assert [name for name, *_ in last.wrote] == [
-        "set_interruption", "remove_ptys", "set_service_run", "set_resume_on_start", "set_auto_resumed",
+        "set_interruption", "remove_ptys", "set_service_run", "set_auto_resumed",
     ]
     assert last.saves == [True, False, True]
     plan = last.plan()
@@ -133,14 +135,25 @@ def test_the_plan_is_on_the_disk_before_the_rows_go(last):
 
 
 def test_a_machine_that_was_shut_down_is_a_reboot_and_brings_what_the_stop_ended(last):
-    last.state.set_resume_on_start([sid(2), sid(1)])
-    last.left(agent(sid(1)), stopped=2000.0)
+    last.left(agent(sid(1)), stopped=2000.0, ended=[sid(2), sid(1)])
     core = last.start()
     plan = last.plan()
     assert plan["kind"] == "reboot" and plan["down"] == 2000.0
     assert [e["session"] for e in plan["entries"]] == [sid(1), sid(2)]
-    assert last.state.get_resume_on_start() == []  # taken
+    assert last.state.get_service_run(APP)["ended"] == []  # taken
     core.shutdown()
+
+
+def test_what_another_app_ids_stop_ended_is_not_this_ones(last):
+    """Nor is `resume_on_start`, the one list of every app id that shares the
+    file: a start neither plans from it nor touches it."""
+    last.state.set_resume_on_start([sid(4), sid(2)])
+    last.left(stopped=2000.0, app=OTHER, ended=[sid(4)])
+    last.left(stopped=2000.0, ended=[sid(2)])
+    last.start()
+    assert [e["session"] for e in last.plan()["entries"]] == [sid(2)]
+    assert last.state.get_service_run(OTHER)["ended"] == [sid(4)]
+    assert last.state.get_resume_on_start() == [sid(4), sid(2)]
 
 
 @pytest.mark.parametrize("boot, word, planned", [
@@ -151,22 +164,44 @@ def test_a_machine_that_was_shut_down_is_a_reboot_and_brings_what_the_stop_ended
 def test_what_a_stop_with_no_keeper_ended_comes_back_after_a_reboot_alone(last, boot, word, planned):
     """And either way it is the next start's alone to read: a later one has
     another stop's before it."""
-    last.state.set_resume_on_start([sid(2)])
-    last.left(stopped=2000.0)
+    last.left(stopped=2000.0, ended=[sid(2)])
     last.start(boot=boot, word=word)
     plan = last.plan()
     assert ([e["session"] for e in plan["entries"]] == [sid(2)]) if planned else plan is None
-    assert last.state.get_resume_on_start() == []
+    assert last.state.get_service_run(APP)["ended"] == []
 
 
 def test_a_stop_cut_short_brings_back_nothing_of_the_one_before(last):
     """A stop that recorded itself and was killed there says nothing of the
     sessions it was ending, and an older stop's list is not taken for its own."""
-    last.state.set_resume_on_start([sid(2)])
-    last.left(stopped=2000.0)
+    last.left(stopped=2000.0, ended=[sid(2)])
     last.start(boot=LAST_BOOT, word=crashresume.KEEPER_NONE).record_stopping()
+    run = last.state.get_service_run(APP)
+    assert run["stopped"] and run["ended"] == []
     last.start()
     assert last.state.get_service_run(APP)["boot"] == BOOT and last.plan() is None
+
+
+def test_what_a_stop_ends_beside_a_keeper_is_on_its_run(last, monkeypatch):
+    """The ptys forked while the keeper was lost: ended and recorded before the
+    rest is left to the keeper, and the next boot brings them back with the
+    kept ones' rows."""
+    last.left()
+    core = last.start()
+    ptys = {n: SimpleNamespace(id=n, cli_runs=True) for n in (1, 2)}
+    monkeypatch.setattr(core.ptys, "ptys", dict(ptys))
+    monkeypatch.setattr(core.ptys, "suspend", lambda: None)
+    core.sessions = {n: SimpleNamespace(pty_id=n, session=SimpleNamespace(session_id=sid(n))) for n in ptys}
+    monkeypatch.setattr(core, "_end_record", lambda record: core.ptys.ptys.pop(record.pty_id))
+    core.record_stopping()
+    done = []
+    core.stop_sessions(done=lambda: done.append(core.suspend(keep_resume=True)), only={1})
+    pump(lambda: bool(done), timeout=8, what="the stop")
+    run = last.state.get_service_run(APP)
+    assert run["ended"] == [sid(1)] and run["stopped"]
+    last.state.set_pty(APP, 2, agent(sid(2)))
+    last.start(boot="boot-after")
+    assert [e["session"] for e in last.plan()["entries"]] == [sid(2), sid(1)]
 
 
 @pytest.mark.parametrize("boot, word", [
@@ -191,8 +226,7 @@ def test_an_interruption_that_took_nothing_to_resume_writes_no_plan(last):
 def test_a_keeper_that_cannot_be_read_leaves_everything_as_it_was(last, app_state, tmp_path, how):
     """Its sessions live: no plan, no row gone, and the record stays the last
     readable start's, which the next one is judged by; the stop included."""
-    last.state.set_resume_on_start([sid(2)])
-    last.left(agent(sid(1)), stopped=2000.0)
+    last.left(agent(sid(1)), stopped=2000.0, ended=[sid(2)])
     before = json.loads(app_state._STATE_FILE.read_text())
     state = app_state.AppState()
     core = ServiceCore(state=state, state_dir=tmp_path / "pty", app_id=APP)
@@ -222,8 +256,7 @@ def test_an_entry_of_the_list_that_cannot_be_read_is_an_unread_keeper(
     """The keeper holds that pty: were it passed over, its row would name a
     session that runs as one to start again. The other entries' descriptors
     are closed, and nothing of theirs is adopted."""
-    last.state.set_resume_on_start([sid(3)])
-    last.left(agent(sid(1)), agent(sid(2)), stopped=2000.0)
+    last.left(agent(sid(1)), agent(sid(2)), stopped=2000.0, ended=[sid(3)])
     before = json.loads(app_state._STATE_FILE.read_text())
     mine = [os.open(os.devnull, os.O_RDONLY | os.O_CLOEXEC) for _ in range(2)]
     entries = [{"id": n, "pid": os.getpid(), "fd": fd, "alive": True} for n, fd in enumerate(mine, 1)]

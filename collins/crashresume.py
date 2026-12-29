@@ -13,7 +13,8 @@ Three keys of ``state.json``, all the service's alone:
 
 - ``service_runs``: ``{<app id>: run}``, the last service run of each app id:
   ``boot`` (the machine's boot id), ``started``, ``stopped`` (0 until its stop
-  sequence begins) and ``keeper`` (``[pid, start ticks]``, None with none).
+  sequence begins), ``keeper`` (``[pid, start ticks]``, None with none) and
+  ``ended``, the sessions its own stop ended because no keeper held them.
 - ``interruptions``: ``{<app id>: plan}`` (`new_plan`), written before the
   dead rows go, so that a service that dies in between loses nothing.
 - ``auto_resumed``: ``{<session id>: when}``, the loop guard's stamps.
@@ -167,6 +168,14 @@ def _is_whole(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _uuids(value: object) -> list[str]:
+    """The ids of a list, each once and `PLAN_MAX` at most; none of anything
+    else."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(item for item in value if _is_uuid(item)))[:PLAN_MAX]
+
+
 def _capped(entries: list[dict]) -> list[dict]:
     if len(entries) > PLAN_MAX:
         over = len(entries) - PLAN_MAX
@@ -181,7 +190,7 @@ def candidates(
 ) -> list[dict]:
     """The plan's entries, one per session: those of *lost_rows* (pty id ->
     the pty table's row) whose CLI ran, in pty id order, then those of
-    *resume_ids* (what a stop with no keeper ended by itself). *size_of* is
+    *resume_ids* (the run's ``ended``). *size_of* is
     asked for the length in bytes of a session's transcript, by its id and the
     folder it ran in ("" when that is not known), None for no file: whatever
     is written past it came after the interruption."""
@@ -326,6 +335,7 @@ def clean_service_run(raw: object) -> dict | None:
         "started": raw["started"],
         "stopped": raw["stopped"],
         "keeper": list(keeper) if keeper is not None else None,
+        "ended": _uuids(raw.get("ended")),
     }
 
 

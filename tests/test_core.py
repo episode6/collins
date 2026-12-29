@@ -1736,6 +1736,7 @@ def test_a_stop_records_the_sessions_whose_cli_ran(app_state, tmp_path, monkeypa
     fork under its origin's id, which would name the origin."""
     monkeypatch.setenv("SHELL", "/bin/sh")
     core, state = _core_with_state(app_state, tmp_path)
+    core._note_run()
     monkeypatch.setattr(core.ptys, "_record", None)  # the rows are not the point
     srv = loopback.LoopbackServer(core)
     client = srv.connect(lambda *a: None, lambda e: None)
@@ -1756,6 +1757,7 @@ def test_a_stop_records_the_sessions_whose_cli_ran(app_state, tmp_path, monkeypa
         done = []
         assert core.stop_sessions(done=lambda: done.append(True)) == [ORIGIN]
         assert state.get_resume_on_start() == [ORIGIN]
+        assert state.get_service_run(core.app_id)["ended"] == [ORIGIN]
         assert pump(20, lambda: bool(done))
     finally:
         srv.shutdown()

@@ -1049,8 +1049,9 @@ SHARED_KEYS: dict[str, SharedKey] = {
         SharedKey("session_forwards", MAP, _map_of(_is_str)),
         SharedKey("pending_detaches", MAP, _map_of(lambda v: isinstance(v, dict))),
         # The sessions a stopping service ended (§3.10 item 1, PR-1.12b):
-        # written by the service alone as it stops, read and emptied by the
-        # next one's start.
+        # written by the service alone as it stops. One list for every app id,
+        # and no start reads it: what an interruption takes is by app id, in
+        # `service_runs` (`ended`).
         SharedKey("resume_on_start", LIST, _clean_set, writable=False),
         SharedKey("ptys", MAP, _clean_ptys, writable=False),
         SharedKey("pty_next_id", MAP, _clean_next_id, writable=False),
@@ -1260,9 +1261,8 @@ class AppState:
         # evidence needed to finish the pairing after a restart (see
         # service.bgagents.BackgroundAgents.replay).
         self.pending_detaches: dict[str, dict] = {}
-        # The session ids the service ended on its last stop, those whose CLI
-        # ran, for the next start to judge (ServiceCore._note_interruption)
-        # and empty (split-service spec §3.10, PR-1.12b).
+        # The session ids a service ended on its last stop, those whose CLI
+        # ran (split-service spec §3.10, PR-1.12b).
         self.resume_on_start: list[str] = []
         # Whether the service has looked, once, for sessions that were archived
         # while they ran by a version that left them running, and told of them
@@ -2272,8 +2272,8 @@ class AppState:
     # -- what a stopping service leaves behind (§3.10, PR-1.12b)
 
     def set_resume_on_start(self, session_ids: list[str]) -> None:
-        """The sessions the service ended on its way out; none once the next
-        start has read them. Written and read by the service alone."""
+        """The sessions the service ended on its way out, none when a keeper
+        holds them all. Written by the service alone."""
         ids = [s for s in dict.fromkeys(session_ids) if isinstance(s, str) and s]
         if ids == self.resume_on_start:
             return
@@ -2393,7 +2393,8 @@ class AppState:
         clean_service_run` has them all), the others as they were."""
         app_id = str(app_id)
         old = self.service_runs.get(app_id)
-        run = {"boot": "", "started": 0, "stopped": 0, "keeper": None, **(old or {}), **fields}
+        blank = {"boot": "", "started": 0, "stopped": 0, "keeper": None, "ended": []}
+        run = {**blank, **(old or {}), **fields}
         if run == old:
             return
         self.service_runs = {**self.service_runs, app_id: run}

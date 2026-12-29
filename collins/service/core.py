@@ -626,9 +626,9 @@ class ServiceCore:
         `start_resume` takes up."""
         if self.state is None:
             return
-        resume_ids = self.state.get_resume_on_start()
         prev = self.state.get_service_run(self.app_id)
-        kind = crashresume.classify(prev, self._boot, self._keeper_word) if lost or resume_ids else None
+        ended = prev["ended"] if prev is not None else []
+        kind = crashresume.classify(prev, self._boot, self._keeper_word) if lost or ended else None
         if kind is None:
             return
         provider = providers.get_provider("claude")
@@ -642,8 +642,7 @@ class ServiceCore:
 
         # What a stop with no keeper ended by itself counts for a reboot
         # alone: within one boot somebody asked for that stop.
-        ended = resume_ids if kind == crashresume.REBOOT else []
-        entries = crashresume.candidates(lost, ended, size_of)
+        entries = crashresume.candidates(lost, ended if kind == crashresume.REBOOT else [], size_of)
         if not entries:
             return
         left = self.state.get_interruption(self.app_id)
@@ -655,9 +654,9 @@ class ServiceCore:
 
     def _note_run(self) -> None:
         """This run on record as the last one, once the last one was judged.
-        What that one's stop ended (`resume_on_start`) was judged with it, and
-        goes: whatever is there at the next start is this run's own, also when
-        its stop is cut short before it says anything."""
+        What that one's stop ended was judged with it, and goes with its entry:
+        the next start finds this run's own, also when its stop is cut short
+        before it says anything."""
         if self.state is None:
             return
         now = time.time()
@@ -669,15 +668,15 @@ class ServiceCore:
                 started=now,
                 stopped=0,
                 keeper=keeper_mod.client_identity(self.ptys.keeper),
+                ended=[],
             )
         except OSError as exc:
             log.error("this run was not recorded (%s)", exc)
         try:
-            self.state.set_resume_on_start([])
             stamps = self.state.get_auto_resumed()
             self.state.set_auto_resumed(crashresume.clean_auto_resumed(stamps, now))
         except OSError as exc:
-            log.error("what the last run left was not cleared (%s)", exc)
+            log.error("the old stamps of the loop guard were not cleared (%s)", exc)
 
     def record_stopping(self) -> None:
         """The stop sequence has begun: what tells a machine that was shut down
@@ -5450,8 +5449,9 @@ class ServiceCore:
         """End every session the way *Stop sessions and quit* does (§3.10
         item 1): the ids of the agent sessions whose CLI runs (`Pty.cli_runs`:
         not a shell an agent left, nor a fork that wears its origin's id) are
-        recorded as `resume_on_start`, for the next start to tell what a
-        machine that was shut down took (`_note_interruption`); each agent session
+        recorded as `resume_on_start`, and in this run's own record, where the
+        next start reads what a machine that was shut down took
+        (`_note_interruption`); each agent session
         runs its graceful close flow (the provider's exit keystrokes, the
         nudges, the worktree dialog answered, its budget, then the pty
         closed: SIGHUP, and SIGKILL after `CLOSE_GRACE_MS`); once every
@@ -5474,6 +5474,7 @@ class ServiceCore:
                 self.state.set_resume_on_start(ids)
             except Exception:
                 log.exception("could not record the sessions to resume")
+        self._update_run(ended=ids)
         for record in chosen:
             self._end_record(record)
         deadline = time.monotonic() + STOP_BOUND_S

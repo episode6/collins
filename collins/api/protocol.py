@@ -3617,7 +3617,7 @@ STATE_KEYS: Mapping[str, StateKey] = {
     "session_forwards": StateKey("map", True, "A session id to the id it continued under."),
     "pending_detaches": StateKey("map", True, "Session id to a background handoff still to be replayed."),
     "resume_on_start": StateKey(
-        "list", False, "The sessions the last stop ended, emptied by the next start.",
+        "list", False, "The sessions the last stop ended, for want of a keeper to leave them to.",
     ),
     "ptys": StateKey("map", False, "The pty table, by app id."),
     "pty_next_id": StateKey("map", False, "The next pty id, by app id."),

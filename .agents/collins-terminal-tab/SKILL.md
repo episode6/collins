@@ -1778,8 +1778,10 @@ The `Session` is the service's (spec §3.19). The pieces:
   (`main.find_keeper_at_start`: the same, another, one started here over a
   killed one's pid file or not, none). The order in `adopt_ptys` is the point:
   the plan is on the disk, then the rows go, then this run replaces the last
-  one and empties `resume_on_start` (what a stop with no keeper ended: only
-  sessions whose row had `cli`, read for a reboot alone, by no client). A keeper
+  one, whose `ended` went with it (what that run's stop ended for want of a
+  keeper: only sessions whose row had `cli`, read for a reboot alone).
+  `resume_on_start` holds the same ids and is read by nobody: it is one list for
+  every app id that shares the file. A keeper
   that can't be read stops all of it, and **one entry of its list without an
   integer `id`, `pid` or `fd` is such a keeper**, seen in a pass before anything
   is adopted: that pty runs, and its row passed over would be a session to start

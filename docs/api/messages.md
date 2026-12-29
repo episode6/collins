@@ -4089,7 +4089,7 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `process_baselines` | map | yes | Session id to the processes that don't count as it being busy. |
 | `session_forwards` | map | yes | A session id to the id it continued under. |
 | `pending_detaches` | map | yes | Session id to a background handoff still to be replayed. |
-| `resume_on_start` | list | no | The sessions the last stop ended, emptied by the next start. |
+| `resume_on_start` | list | no | The sessions the last stop ended, for want of a keeper to leave them to. |
 | `ptys` | map | no | The pty table, by app id. |
 | `pty_next_id` | map | no | The next pty id, by app id. |
 | `inflight_copies` | list | no | The tree copies `fs.paste` has in flight. |
