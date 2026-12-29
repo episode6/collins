@@ -147,7 +147,9 @@ run `claude` yourself.
 
 Every switch for a token-spending feature is built once in
 `tokensettings.py` (`build_token_rows`: Session title model, Icon generation
-model, Auto-renew the Claude login, Model list; `build_mcp_rows`: one switch
+model, Auto-renew the Claude login, Resume interrupted sessions, whose subtitle
+says when the service starts if not with its machine (`service.status`'s
+`autostart`), Model list; `build_mcp_rows`: one switch
 per session tool) and shown in two places from the same builder: Preferences'
 **Token use** group directly under General (order pinned by
 `prefslayout.TOKEN_USE_ROWS`) and the first-launch **Before you start**
