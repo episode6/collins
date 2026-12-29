@@ -495,6 +495,37 @@ def test_a_session_somebody_has_is_not_asked_for(rig, up):
     assert rig.core.closed == [] and set(rig.state.get_auto_resumed()) == {sid(2)}
 
 
+@pytest.mark.parametrize("setting, stamped, age", [
+    ("off", False, 30), ("reopen", True, 30), ("reopen", False, 2 * crashresume.PLAN_STALE_S),
+], ids=["off", "held", "stale"])
+def test_a_session_somebody_has_is_not_said_to_be_stopped(rig, setting, stamped, age):
+    """Whatever would have kept it from being started."""
+    rig.state.set_setting(crashresume.SETTING, setting)
+    if stamped:
+        rig.state.set_auto_resumed({sid(1): NOW - 600})
+    rig.core.spawn(sid(1))
+    rig.run(1, found=NOW - age)
+    assert rig.outcomes() == {1: "running"}
+    assert rig.core.asked == [] and rig.core.told == [] and rig.left() is None
+
+
+def test_one_that_somebody_resumed_and_ended_is_not_brought_back(rig, tmp_path):
+    """Its transcript has grown, and it does not run. Without the size it had
+    nothing says so."""
+    sizes = {n: rig.wrote(n) for n in (1, 2, 3)}
+    rig.plan(*({"session": sid(n), "state": "pending", "size": sizes[n]} for n in (1, 2)), 3)
+    rig.start()
+    rig.clock.advance(SETTLE - 1)
+    for n in (2, 3):
+        with open(tmp_path / f"{sid(n)}.jsonl", "a", encoding="utf-8") as fh:
+            fh.write("{}\n")
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "skipped (opened)", 3: "resumed"}
+    assert rig.core.order() == [sid(1), sid(3)] == sorted(rig.state.get_auto_resumed())
+    [(text, _always)] = rig.core.told
+    assert text.endswith("(2): task 1, task 3")
+
+
 def test_a_shell_that_is_gone_before_its_cli_came(rig):
     rig.core.up_after = None
     rig.plan(1, 2)

@@ -105,7 +105,8 @@ SKIPPED = "skipped"
 FAILED = "failed"
 STATES = (PENDING, RESUMED, RUNNING, HELD, SKIPPED, FAILED)
 WHYS: Mapping[str, tuple[str, ...]] = {
-    SKIPPED: ("off", "archived", "gone", "agent", "cap", "stale"),
+    # "opened": somebody has resumed it since and ended it.
+    SKIPPED: ("off", "archived", "gone", "agent", "cap", "stale", "opened"),
     # "unsaved": its loop guard stamp could not be written, so it was not started.
     FAILED: ("refused", "no-cli", "no-box", "exited", "unsaved"),
 }
@@ -367,6 +368,15 @@ def clean_auto_resumed(raw: object, now: float | None = None) -> dict[str, float
 
 
 # ---- the transcript, as the interruption left it --------------------------------------
+
+
+def has_grown(path: str | os.PathLike | None, size: int | None) -> bool:
+    """Whether the transcript is longer than the *size* it had at the start that
+    found the interruption. Only a CLI that resumed the session writes to it, so
+    somebody had it since. False where there is nothing to compare; an `OSError`
+    when it can't be looked at."""
+    return path is not None and size is not None and os.stat(path).st_size > size
+
 
 # A line longer than this is passed over, so that a reading takes constant memory.
 _LINE_MAX = 16 * 1024 * 1024

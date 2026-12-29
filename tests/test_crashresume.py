@@ -366,6 +366,15 @@ def test_nothing_past_the_length_it_had_counts(tmp_path):
     assert crashresume.transcript_facts(path, 0) == crashresume.TranscriptFacts(working=False)
 
 
+def test_a_transcript_that_has_grown(tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_text("12345")
+    assert [crashresume.has_grown(path, size) for size in (4, 5, 6, None)] == [True, False, False, False]
+    assert not crashresume.has_grown(None, 4)
+    with pytest.raises(OSError):
+        crashresume.has_grown(tmp_path / "none.jsonl", 4)
+
+
 def test_a_transcript_that_cannot_be_judged(tmp_path):
     assert facts_of("tool-running", more=1) is None  # shorter than it was: another file
     path = FIXTURES / "tool-running.jsonl"

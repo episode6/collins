@@ -126,12 +126,13 @@ the transcript had at the start that found it), under the setting
 `reopen` does). **No session is started before its stamp is on the disk**
 (`auto_resumed`): one resumed by itself less than three hours ago stays stopped.
 **It asks for no session that has a live pty**, whatever runs in it: a client that
-opened the session first keeps it. A stop leaves the plan
+opened the session first keeps it. Nor for one whose transcript has grown since and
+that runs no more: somebody resumed it and ended it. A stop leaves the plan
 to the next start, a keeper that can't be read leaves it waiting with the rows, and
 one over an hour old when it is taken up starts nothing. **The person is told once
 the last entry is settled**: a notification of kind `interrupted`, no session, for
 each thing that became of them (`resumer`'s msgids, `ServiceCore._interrupted_notify`),
-naming no session a client opened first or that is archived or gone by then,
+naming no session a client opened since or that is archived or gone by then,
 a word of the service's own as the web interface's is. The one on sessions the guard
 left stopped runs the `notify_command` whoever is attached (`sink(always=True)`), and
 no other row does.

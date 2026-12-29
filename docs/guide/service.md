@@ -246,7 +246,8 @@ next starts once the last one's agent is up. It types nothing into them.
 - **How.** As resuming it from the sidebar does: its sandbox, its worktree and its
   variables are there again, a permission mode it was started with is not. If a
   window opens the session first, that one is left alone, also while its agent is
-  still starting.
+  still starting; and one you resumed and closed again before its turn came stays
+  closed.
 - **Once in three hours.** A session that was resumed this way and goes down
   again within three hours is left stopped: it may be what takes the machine
   down. Open it by hand.

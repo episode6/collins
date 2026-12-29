@@ -1803,7 +1803,8 @@ The `Session` is the service's (spec §3.19). The pieces:
   `_stop_services`). It works through the plan once: the store's first scan
   (`SessionStore.scanned`, not the first `refreshed`: a title that lands redraws
   the rows before it), 5 s, then what needs no launch all at once (`unbound`
-  with no transcript, archived with its project or alone, gone; then a plan of an
+  with no transcript, archived with its project or alone, gone, or live already, so
+  that no row calls a session stopped that somebody has; then a plan of an
   earlier start over `PLAN_STALE_S` old; the setting; and only then the guard, no
   CLI, over 20 of one plan, what an earlier start got to included), then the
   transcripts on a thread for the order, then a launch at a time. **The next
@@ -1817,6 +1818,9 @@ The `Session` is the service's (spec §3.19). The pieces:
     is `running`, with no stamp. `_spawn_agent` closes a pty with no CLI in front
     as the shell an agent left, and a window's launch still on its way is one too.
     Every other save may fail: the plan in memory is the one that counts.
+  - One with no live record whose transcript is longer than the entry's `size` is
+    `skipped: opened`: nothing writes to a dead session's transcript, so somebody
+    resumed it since and ended it. `has_grown`, one stat, right before the stamp.
   - **It holds no `SessionRecord`.** A window that comes second spawns
     the same session: refused if ours is up (it attaches), else our pty is closed
     for its own. So each look finds the live record by the session's id, the

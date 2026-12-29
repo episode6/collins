@@ -23,6 +23,8 @@ clients doing the same. So:
 - **A session with a live pty is not asked for**, whatever runs in it. The service
   takes a pty with no CLI in front for a shell an agent left and closes it for the
   next `spawn`, and a window's launch still on its way looks the same.
+- **Nor is one whose transcript has grown** and that runs no more: somebody resumed
+  it since and ended it.
 - A client may come second, and then it replaces our pty if the CLI is not up yet.
   So no `SessionRecord` is held: each look finds the session's live one again by
   its id.
@@ -31,8 +33,8 @@ clients doing the same. So:
 notification history for each thing that became of the sessions, which also runs
 the `notify_command` when no window is there, and always for the ones the loop guard
 left stopped (`ServiceCore._interrupted_notify`). Not of a session the person has
-dealt with: one opened by a client first (`running`), or archived or gone by the time
-the row is made. One that turns out to have no sandbox after that is told of by itself.
+dealt with: one opened by a client first (`running`, `opened`), or archived or gone
+by the time the row is made. One that turns out to have no sandbox after that is told of by itself.
 
 The plan stays in the state, saved after every step, until that is done. A service
 that stops or dies meanwhile leaves it to the next one, which goes on with what is
@@ -303,7 +305,8 @@ class Resumer:
     def _settle(self) -> None:
         """The entries that nothing is started for, all at once; then the
         transcripts of the others are read. A session that is none to resume
-        any more is that whatever else is so: it is told of to nobody."""
+        any more is that whatever else is so, and so is one that somebody has:
+        neither is told of as stopped."""
         self._drop_those_gone()
         if self._too_old():
             self._leave(self._pending(), "stale")
@@ -330,8 +333,8 @@ class Resumer:
             try:
                 if entry.get("unbound") and self._gone(entry):
                     never_sent.append(entry)  # launched, and nothing was ever said to it
-                else:
-                    self._put_away(entry)
+                elif not self._put_away(entry):
+                    self._taken(entry)
             except Exception:
                 log.exception("session %s could not be looked at", entry["session"])
                 self._set(entry, FAILED, "refused")
@@ -454,7 +457,8 @@ class Resumer:
             stamps = self._core.state.get_auto_resumed()
             asked = False
             try:
-                if not (self._put_away(entry) or self._taken(entry)) and self._stamp(entry, stamps):
+                spoken_for = self._put_away(entry) or self._taken(entry) or self._opened(entry)
+                if not spoken_for and self._stamp(entry, stamps):
                     asked = True
                     self._launch(entry)
             except Exception:
@@ -478,6 +482,18 @@ class Resumer:
             return False
         self._set(entry, RUNNING)
         return True
+
+    def _opened(self, entry: dict) -> bool:
+        """Whether somebody had the session since and ended it: it does not run
+        (`_taken`), and its transcript has grown."""
+        path = self._core.store.get_session(entry["session"]).jsonl_path
+        try:
+            grown = crashresume.has_grown(path, entry.get("size"))
+        except OSError:
+            return False
+        if grown:
+            self._set(entry, SKIPPED, "opened")
+        return grown
 
     def _stamp(self, entry: dict, before: dict[str, float]) -> bool:
         """The loop guard's stamp, on the disk before anything is started: it is
