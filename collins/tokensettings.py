@@ -441,7 +441,9 @@ def _resume_row(state: AppState, on_change: Callable[[], None]) -> Adw.ComboRow:
         link.send({"t": "service.status"}, weakly.fn(row, _say_when_resumed), lambda _refusal: None)
     row.set_model(Gtk.StringList.new([_(label) for _value, label in RESUME_CHOICES]))
     values = [value for value, _label in RESUME_CHOICES]
-    row.set_selected(values.index(state.get_setting(crashresume.SETTING)))
+    value = state.get_setting(crashresume.SETTING)
+    # The word is the service's, and a service need not be this build's.
+    row.set_selected(values.index(value if value in values else crashresume.REOPEN))
     _keep_value_readable(row, _RESUME_VALUE_MIN_PX)
 
     def on_selected(row: Adw.ComboRow, _pspec) -> None:

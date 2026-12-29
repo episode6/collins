@@ -389,14 +389,6 @@ def clean_auto_resumed(raw: object, now: float | None = None) -> dict[str, float
 # ---- the transcript, as the interruption left it --------------------------------------
 
 
-def has_grown(path: str | os.PathLike | None, size: int | None) -> bool:
-    """Whether the transcript is longer than the *size* it had at the start that
-    found the interruption. Only a CLI that resumed the session writes to it, so
-    somebody had it since. False where there is nothing to compare; an `OSError`
-    when it can't be looked at."""
-    return path is not None and size is not None and os.stat(path).st_size > size
-
-
 # A line longer than this is passed over, so that a reading takes constant memory.
 _LINE_MAX = 16 * 1024 * 1024
 # What the CLI writes for the person who interrupts a turn, which ends it with no
@@ -442,29 +434,55 @@ def transcript_facts(path: str | os.PathLike | None, size: int | None) -> Transc
     return TranscriptFacts(working=working, last_at=last_at)
 
 
-def added(path: str | os.PathLike, size: int) -> tuple[int, bool]:
-    """What was written to the transcript past its first *size* bytes: its length
-    now, and whether somebody had the session since. A CLI that resumes it with
-    nothing said to it writes no word of a conversation but the note on a task it
-    lost; whatever else is one, more than `TAIL_MAX`, and a file that can't be
-    read count as somebody."""
+@dataclass(frozen=True)
+class Added:
+    """What a transcript gained since the interruption."""
+
+    length: int  # how long it was when it was read
+    somebodys: bool  # somebody had the session: no message goes behind that
+    resumed: bool  # a CLI resumed it, whoever did and whatever for
+
+
+def added(path: str | os.PathLike | None, size: int | None) -> Added | None:
+    """What was written to the transcript past its first *size* bytes; None with
+    no *size* and for a file that can't be read.
+
+    Not all of it is somebody's. A CLI that is hung up on writes for half a second
+    more, a result for the call it cut and a `queue-operation` for each background
+    task, and a service that is started again at once has *size* from before that:
+    those lines say nothing. One that resumes the session with nothing said to it
+    writes no word of a conversation but the note on a task it lost: that says
+    `resumed` alone. Any other word is somebody's, and so is more than `TAIL_MAX`."""
+    if path is None or size is None:
+        return None
     try:
         with open(path, "rb") as fh:
             length = os.fstat(fh.fileno()).st_size
             if length - size > TAIL_MAX:
-                return length, True
+                return Added(length, True, True)
             fh.seek(size)
-            return length, any(_is_somebodys(record) for record in _records(fh, length - size))
+            said = [record for record in _records(fh, length - size) if _is_said(record)]
     except OSError:
-        return 0, True
+        return None
+    return Added(length, not all(map(_is_lost_task_note, said)), bool(said))
 
 
-def _is_somebodys(record: Mapping) -> bool:
-    if record.get("isSidechain") is True or record.get("type") not in ("user", "assistant"):
+def _is_said(record: Mapping) -> bool:
+    """Whether the line is a word of the conversation that no dying CLI writes."""
+    if record.get("isSidechain") is True:
         return False
+    if record.get("type") != "user":
+        return record.get("type") == "assistant"
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    blocks = content if isinstance(content, list) else []
+    return not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks)
+
+
+def _is_lost_task_note(record: Mapping) -> bool:
     origin = record.get("origin")
-    lost_task = isinstance(origin, dict) and origin.get("kind") == "task-notification"
-    return record["type"] == "assistant" or not lost_task or "turnOrigin" in record
+    ours = isinstance(origin, dict) and origin.get("kind") == "task-notification"
+    return record["type"] == "user" and ours and "turnOrigin" not in record
 
 
 def _records(fh, size: int) -> Iterable[dict]:

@@ -125,15 +125,16 @@ the transcript had at the start that found it), under the setting
 `resume_interrupted_sessions` (`off`, `reopen`, `continue`). **No session is started before its stamp is on the disk**
 (`auto_resumed`): one resumed by itself less than three hours ago stays stopped.
 **It asks for no session that has a live pty**, whatever runs in it: a client that
-opened the session first keeps it. Nor for one whose transcript has grown since and
-that runs no more: somebody resumed it and ended it. **With `continue` those that
+opened the session first keeps it. Nor for one that runs no more and that somebody
+resumed since, by what its transcript gained: the last lines of a CLI that was still
+dying (a `tool_result`, a `queue-operation`) are nobody's. **With `continue` those that
 were at work less than a day ago are then told to go on** (`crashresume.message`,
 `Resumer._deliver`), the one prompt Collins submits with nobody asking, off by
 default: beside the launches, into a box free for two seconds, once
 (`sent` is on the disk before the first key, and a later start sends nothing an
 earlier one owed), and never behind a person: input, a turn or a close ends it, and
-so does a transcript that gained anything but the CLI's note on a lost task
-(`crashresume.added`). A session somebody else opened is told too, and its message
+so does a transcript that gained a word of anybody's, the CLI's note on a lost task
+not being one (`crashresume.added`). A session somebody else opened is told too, and its message
 stamped as a launch is, so nothing is done to a session twice in three hours. A stop
 leaves the plan
 to the next start, a keeper that can't be read leaves it waiting with the rows, and

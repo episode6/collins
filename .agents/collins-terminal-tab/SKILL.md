@@ -1818,9 +1818,15 @@ The `Session` is the service's (spec §3.19). The pieces:
     is `running`, with no stamp from the launch. `_spawn_agent` closes a pty with no CLI in front
     as the shell an agent left, and a window's launch still on its way is one too.
     Every other save may fail: the plan in memory is the one that counts.
-  - One with no live record whose transcript is longer than the entry's `size` is
-    `skipped: opened`: nothing writes to a dead session's transcript, so somebody
-    resumed it since and ended it. `has_grown`, one stat, right before the stamp.
+  - One with no live record that somebody resumed since is `skipped: opened`: they
+    ended it. **A transcript longer than the entry's `size` does not say so**: a CLI
+    that is hung up on writes for half a second more (a `tool_result` for the call it
+    cut, a `queue-operation` per background task), and `Restart=on-failure` can take
+    `size` first. The reading before the launches judges what was added
+    (`crashresume.added`: `resumed` is any `assistant`, or a `user` line without a
+    `tool_result`, the lost-task note counting, since only a resume writes one).
+    At its turn one stat: longer than at that reading is `opened` whatever was
+    written. With nothing read it is `size` the stat is held against.
   - **It holds no `SessionRecord`.** A window that comes second spawns
     the same session: refused if ours is up (it attaches), else our pty is closed
     for its own. So each look finds the live record by the session's id, the
@@ -1852,12 +1858,15 @@ The `Session` is the service's (spec §3.19). The pieces:
     record end it at every look, and those know only that pty: what somebody did on
     one that is gone is in the transcript. Right before the send its length is
     compared with the entry's `size`; one that grew is read on a thread
-    (`crashresume.added`, 256 KiB at most), and the landing asks every rule and the
+    (`crashresume.added`'s `somebodys`, for which the lost-task note is nobody's too;
+    256 KiB at most), and the landing asks every rule and the
     length again and types in that same turn of the main loop.
   - An attached window that nobody types in is no input: focus, motion, resize and
     theme reports are `ptyserver._NOBODYS_INPUT` (a wheel step too; a click counts).
   - A `running` entry has no stamp from a launch, so the message writes it, before
-    `sent`; with one there already it is `unsent: held` and pushed.
+    `sent`; with one there already it is `unsent: held` and pushed. In a plan an
+    earlier start left, one found running at the settle is `unsent: restarted`: no
+    service saw what was typed into it.
   - A box free for four looks in a row, no `launch_pending`: a dialog can draw itself
     right after a first free box. One that never comes free is let go after 180 s.
   - Typed and no `turn_seen` in 30 s is `not-taken`, told as not asked, and **not

@@ -368,15 +368,6 @@ def test_nothing_past_the_length_it_had_counts(tmp_path):
     assert crashresume.transcript_facts(path, 0) == crashresume.TranscriptFacts(working=False)
 
 
-def test_a_transcript_that_has_grown(tmp_path):
-    path = tmp_path / "t.jsonl"
-    path.write_text("12345")
-    assert [crashresume.has_grown(path, size) for size in (4, 5, 6, None)] == [True, False, False, False]
-    assert not crashresume.has_grown(None, 4)
-    with pytest.raises(OSError):
-        crashresume.has_grown(tmp_path / "none.jsonl", 4)
-
-
 def test_a_transcript_that_cannot_be_judged(tmp_path):
     assert facts_of("tool-running", more=1) is None  # shorter than it was: another file
     path = FIXTURES / "tool-running.jsonl"
@@ -414,41 +405,51 @@ def test_a_summary_opens_nothing_even_when_it_says_a_person_wrote_it(tmp_path):
 # -- what was written since ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("line, somebodys", [
-    ('{"type": "user", "origin": {"kind": "task-notification"}}', False),
-    ('{"type": "user", "origin": {"kind": "task-notification"}, "turnOrigin": "task_notification"}', True),
-    ('{"type": "user", "origin": "task-notification"}', True),
-    ('{"type": "user"}', True),
-    ('{"type": "user", "isMeta": true}', True),
-    ('{"type": "user", "isSidechain": true}', False),
-    ('{"type": "assistant"}', True),
-    ('{"type": "assistant", "origin": {"kind": "task-notification"}}', True),
-    ('{"type": "assistant", "isSidechain": true}', False),
-    ('{"type": "system"}', False),
-    ('{"type": ["user"]}', False),
-    ('{"type": "user"', False),
-    ("[1]", False),
-    ("", False),
+RESULT = '{"type": "user", "message": {"content": [{"type": "tool_result", "content": "Exit code 137"}]}}'
+
+
+@pytest.mark.parametrize("line, somebodys, resumed", [
+    ('{"type": "user", "origin": {"kind": "task-notification"}}', False, True),
+    ('{"type": "user", "origin": {"kind": "task-notification"}, "turnOrigin": "human"}', True, True),
+    ('{"type": "user", "origin": "task-notification"}', True, True),
+    ('{"type": "user"}', True, True),
+    ('{"type": "user", "message": {"content": [{"type": "text", "text": "go"}, "x"]}}', True, True),
+    ('{"type": "user", "isMeta": true}', True, True),
+    ('{"type": "user", "isSidechain": true}', False, False),
+    ('{"type": "assistant"}', True, True),
+    ('{"type": "assistant", "origin": {"kind": "task-notification"}}', True, True),
+    ('{"type": "assistant", "isSidechain": true}', False, False),
+    (RESULT, False, False),
+    ('{"type": "queue-operation", "operation": "enqueue"}', False, False),
+    (RESULT + '\n{"type": "assistant", "message": {"model": "<synthetic>"}}', True, True),
+    ('{"type": "system"}', False, False),
+    ('{"type": ["user"]}', False, False),
+    ('{"type": "user"', False, False),
+    ("[1]", False, False),
+    ("", False, False),
 ])
-def test_what_was_added_to_a_transcript(tmp_path, line, somebodys):
+def test_what_was_added_to_a_transcript(tmp_path, line, somebodys, resumed):
     """Whose it is; what was there before says nothing, its cut-off last line
     included."""
     path = tmp_path / "t.jsonl"
     before = '{"type": "assistant"}\n{"type": "us'
     path.write_text(before + line + "\n")
-    assert crashresume.added(path, len(before)) == (path.stat().st_size, somebodys)
+    length = path.stat().st_size
+    assert crashresume.added(path, len(before)) == crashresume.Added(length, somebodys, resumed)
 
 
-def test_too_much_added_or_none_to_read_is_somebodys(tmp_path):
+def test_too_much_added_is_somebodys_and_none_to_read_says_nothing(tmp_path):
     path = tmp_path / "t.jsonl"
+    most = crashresume.TAIL_MAX
     line = "{}" + " " * 1021 + "\n"  # 1 KiB
-    path.write_text(line * (crashresume.TAIL_MAX // 1024))
-    assert crashresume.added(path, 0) == (crashresume.TAIL_MAX, False)
-    assert crashresume.added(path, crashresume.TAIL_MAX) == (crashresume.TAIL_MAX, False)
+    path.write_text(line * (most // 1024))
+    assert crashresume.added(path, 0) == crashresume.Added(most, False, False)
+    assert crashresume.added(path, most) == crashresume.Added(most, False, False)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write("\n")
-    assert crashresume.added(path, 0) == (crashresume.TAIL_MAX + 1, True)
-    assert crashresume.added(tmp_path / "none.jsonl", 0) == (0, True)
+    assert crashresume.added(path, 0) == crashresume.Added(most + 1, True, True)
+    assert crashresume.added(tmp_path / "none.jsonl", 0) is None
+    assert crashresume.added(None, 0) is None and crashresume.added(path, None) is None
 
 
 # -- the message ----------------------------------------------------------------------------

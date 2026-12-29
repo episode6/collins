@@ -403,6 +403,14 @@ def step_catalog() -> bool:
     check("which a row built anew shows", shown == "Continue", shown)
     state["resume"].set_selected(1)
     e2e_service.settle()
+    # A word from a service of some other build, straight in the mirror.
+    mirror = state["win"].state.settings
+    mirror["resume_interrupted_sessions"] = "sometimes"
+    rows = tokensettings.build_token_rows(state["win"].state, lambda: None)
+    row = next(row for row in rows if row.get_title() == "Resume interrupted sessions")
+    mirror["resume_interrupted_sessions"] = "reopen"
+    shown = row.get_selected_item().get_string()
+    check("and one with a word it does not know shows Reopen", shown == "Reopen", shown)
     # When they come back, for a service that does not start with its machine.
     # This one's app id has no unit, so what it says of itself is set here.
     after = (

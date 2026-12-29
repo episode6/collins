@@ -578,21 +578,86 @@ def test_a_session_somebody_has_is_not_said_to_be_stopped(rig, setting, stamped,
     assert rig.core.asked == [] and rig.core.told == [] and rig.left() is None
 
 
-def test_one_that_somebody_resumed_and_ended_is_not_brought_back(rig, tmp_path):
-    """Its transcript has grown, and it does not run. Without the size it had
-    nothing says so."""
-    sizes = {n: rig.wrote(n) for n in (1, 2, 3)}
-    rig.plan(*({"session": sid(n), "state": "pending", "size": sizes[n]} for n in (1, 2)), 3)
+NOTE = {"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "x"}}
+PROMPT = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"content": "x"}}
+# What a CLI that is hung up on writes as it goes.
+DYING = (
+    {"type": "user", "message": {"content": [{"type": "tool_result", "content": "Exit code 137"}]}},
+    {"type": "queue-operation", "operation": "enqueue", "content": "<status>killed</status>"},
+)
+
+
+@pytest.fixture
+def grow(tmp_path):
+    def grow(*records, n=1):
+        with open(tmp_path / f"{sid(n)}.jsonl", "a", encoding="utf-8") as fh:
+            fh.writelines((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records)
+
+    return grow
+
+
+def test_one_that_somebody_resumed_and_ended_is_not_brought_back(rig, grow):
+    """A prompt, an answer, or the CLI's own note on a task it lost, which only a
+    resume writes. Without the size it had nothing says so. Told of to nobody."""
+    ended = {n: {"session": sid(n), "state": "pending", "size": rig.wrote(n)} for n in (1, 2, 3, 4, 5)}
+    del ended[5]["size"]
+    rig.plan(*ended.values())
     rig.start()
     rig.clock.advance(SETTLE - 1)
-    for n in (2, 3):
-        with open(tmp_path / f"{sid(n)}.jsonl", "a", encoding="utf-8") as fh:
-            fh.write("{}\n")
+    for n, record in ((2, PROMPT), (3, {"type": "assistant"}), (4, NOTE), (5, PROMPT)):
+        grow(record, n=n)
     rig.clock.advance(60_000)
-    assert rig.outcomes() == {1: "resumed", 2: "skipped (opened)", 3: "resumed"}
-    assert rig.core.order() == [sid(1), sid(3)] == sorted(rig.state.get_auto_resumed())
+    opened = "skipped (opened)"
+    assert rig.outcomes() == {1: "resumed", 2: opened, 3: opened, 4: opened, 5: "resumed"}
+    assert rig.core.order() == [sid(1), sid(5)] == sorted(rig.state.get_auto_resumed())
     [(text, _always)] = rig.core.told
-    assert text.endswith("(2): task 1, task 3")
+    assert text.endswith("(2): task 1, task 5")
+
+
+def test_the_last_words_of_a_dying_cli_are_nobodys(rig, grow):
+    """It was still at it when the start took the transcript's size."""
+    rig.plan({"session": sid(1), "state": "pending", "size": rig.wrote(1)})
+    grow(*DYING)
+    rig.start()
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed"}
+
+
+def test_whatever_is_written_after_the_reading_is_no_dying_clis(rig, grow):
+    rig.plan(*({"session": sid(n), "state": "pending", "size": rig.wrote(n, n)} for n in (1, 2)))
+    grow(*DYING, n=2)
+    rig.start()
+    rig.clock.advance(SETTLE + 1000)
+    assert rig.core.order() == [sid(1)]
+    grow({"type": "system"}, n=2)
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "skipped (opened)"}
+
+
+def test_with_nothing_read_it_goes_by_the_length_at_the_start(rig, grow):
+    rig.hold = True
+    rig.plan(*({"session": sid(n), "state": "pending", "size": rig.wrote(n)} for n in (1, 2)))
+    grow(*DYING, n=2)
+    rig.start()
+    rig.clock.advance(SETTLE + int(FACTS_WAIT_S * 1000) + 60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "skipped (opened)"}
+
+
+def test_one_that_is_open_while_the_transcripts_are_read_is_its_owners(rig, grow):
+    """The note says that it was resumed, and it runs; or it did until its turn."""
+    rig.hold = True
+    rig.plan(*({"session": sid(n), "state": "pending", "size": rig.wrote(n, n)} for n in (1, 2, 3)))
+    rig.start()
+    rig.clock.advance(SETTLE)
+    ptys = [rig.core.spawn(sid(n)) for n in (2, 3)]
+    for n in (2, 3):
+        grow(NOTE, n=n)
+    [land] = rig.later
+    rig.hold = False
+    land()
+    rig.core.gone(ptys[1])
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "running", 3: "skipped (opened)"}
 
 
 def test_a_shell_that_is_gone_before_its_cli_came(rig):
@@ -1106,7 +1171,7 @@ def test_with_the_transcripts_not_read_in_time_nobody_is_asked(going_on):
 def test_one_that_somebody_opened_first_is_asked_on_the_same_terms(going_on, theirs):
     rig = going_on
     rig.plan(rig.owed(1))
-    rig.start()
+    rig.start(found_now=True)
     rig.clock.advance(SETTLE - 1)
     pty = rig.core.spawn(sid(1))
     if theirs == "refused":  # it comes between the look and the request
@@ -1131,7 +1196,7 @@ def test_never_behind_a_person(going_on, did, state):
     closing it: at the last look before it would have been typed."""
     rig = going_on
     rig.plan(rig.owed(1))
-    rig.start()
+    rig.start(found_now=True)
     if state == "running":
         rig.clock.advance(SETTLE - 1)
         rig.core.spawn(sid(1))
@@ -1153,6 +1218,7 @@ def test_one_that_ended_is_not_asked(going_on):
     rig.session(1).running = False  # its shell exited, its pty still being put away
     rig.clock.advance(600_000)
     assert rig.core.sent == [] and rig.settled == {1: "unsent (ended)"}
+    assert rig.core.told == [RESUMED_1]  # and nothing of a session that runs on
 
 
 def test_one_that_never_came_up_is_told_of_as_that_alone(going_on):
@@ -1171,7 +1237,7 @@ def test_one_without_its_box_is_not_asked(going_on):
     rig = going_on
     rig.state.set_sandboxed(sid(1), True, BOX)
     rig.plan(rig.owed(1))
-    rig.start()
+    rig.start(found_now=True)
     rig.clock.advance(SETTLE - 1)
     rig.core.spawn(sid(1), sandboxed=False)
     rig.clock.advance(600_000)
@@ -1503,16 +1569,8 @@ def test_a_stop_leaves_the_message_as_it_is_and_types_nothing_more(going_on, sen
 
 # -- what was written since ---------------------------------------------------------------
 
-NOTE = {"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "x"}}
-PROMPT = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"content": "x"}}
-
-
 @pytest.fixture
-def grows(going_on, tmp_path):
-    def grow(*records, n=1):
-        with open(tmp_path / f"{sid(n)}.jsonl", "a", encoding="utf-8") as fh:
-            fh.writelines((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records)
-
+def grows(going_on, grow):
     going_on.grow = grow
     return going_on
 
@@ -1533,6 +1591,19 @@ def test_what_the_cli_writes_at_a_resume_keeps_nothing_back(grows):
     assert len(rig.core.sent) == 1
 
 
+@pytest.mark.parametrize("whose", ["ours", "a client's"])
+def test_the_last_words_of_a_dying_cli_keep_nothing_back(grows, whose):
+    rig = grows
+    rig.plan(rig.owed(1))
+    rig.grow(*DYING)
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    if whose == "a client's":
+        rig.core.spawn(sid(1))
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.settled == {1: "sent"}
+
+
 @pytest.mark.parametrize("record", [
     PROMPT, {"type": "assistant"}, {"type": "user", "isMeta": True},
     {**NOTE, "turnOrigin": "task_notification"}, "x" * (crashresume.TAIL_MAX + 1),
@@ -1541,7 +1612,7 @@ def test_never_behind_what_a_person_did_on_a_pty_that_is_gone(grows, record):
     """They opened it before its turn, talked to it, and closed and opened it again."""
     rig = grows
     rig.plan(rig.owed(1))
-    rig.start()
+    rig.start(found_now=True)
     rig.clock.advance(SETTLE - 1)
     rig.core.spawn(sid(1))
     rig.grow(NOTE, record, NOTE)
@@ -1643,7 +1714,7 @@ def test_a_reading_that_lands_after_the_stop_types_nothing(grows):
 def opened(rig, *entries):
     """The first of *entries* is somebody's by the time the plan is settled."""
     rig.plan(*entries)
-    rig.start()
+    rig.start(found_now=True)
     rig.clock.advance(SETTLE - 1)
     rig.core.spawn(sid(1))
     rig.clock.advance(1)
@@ -1682,6 +1753,23 @@ def test_a_message_to_a_session_somebody_started_is_stamped_first(going_on, monk
     rig.core.sessions.clear()
     rig.run(rig.owed(1))
     assert rig.outcomes() == {1: "held"}
+
+
+@pytest.mark.parametrize("stamped", [True, False])
+def test_one_that_runs_already_when_a_plan_is_taken_up_is_owed_nothing(going_on, stamped):
+    """The last service launched it right before it died, or somebody opened it
+    under that one: nobody watched since. It went down once, so nothing is held.
+    One that was idle is owed nothing to begin with."""
+    rig = going_on
+    if stamped:
+        rig.state.set_auto_resumed({sid(1): NOW - 60})
+    for n in (1, 3):
+        rig.core.spawn(sid(n))
+    idle = {"session": sid(3), "state": "pending", "size": rig.wrote(3, 5)}
+    rig.run(rig.owed(1), 2, idle)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (restarted)"}
+    resumed_2 = ("Sessions resumed after the machine went down unexpectedly (1): task 2", False)
+    assert rig.core.told == [resumed_2, NOT_ASKED_1]
 
 
 def test_one_that_was_idle_is_not_said_to_be_held(going_on):

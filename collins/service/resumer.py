@@ -24,8 +24,9 @@ clients doing the same. So:
 - **A session with a live pty is not asked for**, whatever runs in it. The service
   takes a pty with no CLI in front for a shell an agent left and closes it for the
   next `spawn`, and a window's launch still on its way looks the same.
-- **Nor is one whose transcript has grown** and that runs no more: somebody resumed
-  it since and ended it.
+- **Nor is one that somebody resumed since and ended**, by what its transcript
+  gained (`crashresume.added`). Growth alone is not that: a CLI that was still
+  dying when the size was taken wrote its last lines after it.
 - A client may come second, and then it replaces our pty if the CLI is not up yet.
   So no `SessionRecord` is held: each look finds the session's live one again by
   its id.
@@ -203,6 +204,7 @@ class Resumer:
         self._launched = False  # nothing is `pending` any more, and the person was told
         self._handler = 0  # the store's `refreshed`, until its first scan is in
         self._facts: dict[str, crashresume.TranscriptFacts] | None = None
+        self._added: dict[str, crashresume.Added] = {}  # what each had gained by then
         self._over = False
         self._stopped = False
 
@@ -363,9 +365,8 @@ class Resumer:
         self._say(NOT_RESUMED_MSGID, left_out)
 
     def _tell_messages(self) -> None:
-        """Who was asked to go on, and who runs again without having been. Not one
-        whose message the person switched off, nor one that does not run after
-        all, which was told of as that."""
+        """Who was asked to go on, and who runs again without having been: not one
+        whose message the person switched off, nor one that runs no more."""
         asked, not_asked, held = [], [], []
         for entry in self._plan["entries"]:
             message, why = entry.get("message"), entry.get("message_why")
@@ -373,7 +374,9 @@ class Resumer:
                 asked.append(entry)
             elif message == UNSENT and why == "held":
                 held.append(entry)
-            elif message == UNSENT and why != "setting" and entry["state"] in (RESUMED, RUNNING):
+            elif why in ("setting", "ended") or entry["state"] not in (RESUMED, RUNNING):
+                continue
+            elif message == UNSENT:
                 not_asked.append(entry)
         self._say(ASKED_MSGID, asked)
         self._say(NOT_ASKED_MSGID, not_asked)
@@ -492,8 +495,9 @@ class Resumer:
 
     def _read_transcripts(self) -> None:
         """What each session was doing, for the order they are launched in and
-        for the message. A reading that takes too long is not waited for: the
-        plan's own order, and nobody is told to go on."""
+        for the message, and what its transcript gained since. A reading that
+        takes too long is not waited for: the plan's own order, and nobody is
+        told to go on."""
         asked = [
             (entry["session"], self._core.store.get_session(entry["session"]).jsonl_path, entry.get("size"))
             for entry in self._plan["entries"]
@@ -501,26 +505,26 @@ class Resumer:
         ]
         waiting = True
 
-        def work() -> dict:
-            facts = {}
+        def work() -> tuple[dict, dict]:
+            facts, added = {}, {}
             for session_id, path, size in asked:
                 if self._over or not waiting:
                     break
                 try:
-                    found = crashresume.transcript_facts(path, size)
+                    if (found := crashresume.transcript_facts(path, size)) is not None:
+                        facts[session_id] = found
+                    if (gained := crashresume.added(path, size)) is not None:
+                        added[session_id] = gained
                 except Exception:
                     log.exception("the transcript of session %s could not be read", session_id)
-                    found = None
-                if found is not None:
-                    facts[session_id] = found
-            return facts
+            return facts, added
 
-        def landed(facts) -> None:
+        def landed(read) -> None:
             nonlocal waiting
             if waiting and not self._over:
                 waiting = False
                 self._cancel()
-                self._facts = facts
+                self._facts, self._added = read
                 self._run(self._launch_in_order)
 
         def late() -> None:
@@ -534,7 +538,7 @@ class Resumer:
             self._on_thread(work, landed)
         except Exception:
             log.exception("the transcripts could not be read; resuming as listed")
-            landed({})
+            landed(({}, {}))
 
     def _launch_in_order(self) -> None:
         """Those that were at work first, then the newest; those nothing is known
@@ -547,6 +551,10 @@ class Resumer:
                 return 2, 0.0
             return 0 if known.working else 1, -(known.last_at or 0.0)
 
+        for entry in self._pending():
+            # One that runs is somebody's still, and settled as that at its turn.
+            if self._live(entry["session"]) is None and not self._gone(entry):
+                self._opened(entry)
         self._plan["entries"].sort(key=place)
         stamps = self._core.state.get_auto_resumed()
         for entry in self._plan["entries"]:
@@ -597,15 +605,21 @@ class Resumer:
 
     def _opened(self, entry: dict) -> bool:
         """Whether somebody had the session since and ended it: it does not run
-        (`_taken`), and its transcript has grown."""
+        (`_taken`), and a CLI has resumed it, by what its transcript had gained
+        when that was read, or by its being longer now. Where it was not read,
+        longer than it was at the start is all there is to go by."""
+        added = self._added.get(entry["session"])
+        known = entry.get("size") if added is None else added.length
         path = self._core.store.get_session(entry["session"]).jsonl_path
         try:
-            grown = crashresume.has_grown(path, entry.get("size"))
-        except OSError:
+            opened = (added is not None and added.resumed) or (
+                known is not None and os.stat(path).st_size > known
+            )
+        except (OSError, TypeError):
             return False
-        if grown:
+        if opened:
             self._set(entry, SKIPPED, "opened")
-        return grown
+        return opened
 
     def _stamp(self, entry: dict, before: dict[str, float]) -> bool:
         """The loop guard's stamp, on the disk before anything is started: it is
@@ -716,7 +730,9 @@ class Resumer:
         """The entry has just been settled. One that runs again and was at work
         when it went down is owed the message, unless that was long ago. One that
         somebody else started had no look from the loop guard yet: *stamps* is
-        what it goes by, without one of a launch that came to nothing."""
+        what it goes by, without one of a launch that came to nothing. In a plan
+        an earlier start left, one that ran before this start did anything gets
+        none: no service saw what was typed into it."""
         if entry["state"] not in (RESUMED, RUNNING) or entry.get("message"):
             return
         facts = (self._facts or {}).get(entry["session"])
@@ -725,6 +741,9 @@ class Resumer:
         if self._clock() - facts.last_at > crashresume.CONTINUE_MAX_AGE_S:
             return
         if self._setting() != crashresume.CONTINUE:
+            return
+        if entry["session"] in self._found_running and not self._found_now:
+            self._unsend(entry, "restarted")
             return
         if entry["state"] == RUNNING and crashresume.too_soon(stamps.get(entry["session"]), self._clock()):
             self._unsend(entry, "held")
@@ -758,7 +777,7 @@ class Resumer:
             elif step == self._look_if_taken:
                 self._messages.remove(message)
 
-    def _try_to_send(self, message: _Message, added: tuple[int, bool] | None = None) -> None:
+    def _try_to_send(self, message: _Message, added: crashresume.Added | None = None) -> None:
         """Type it, wait, or let it be: the first rule that holds. *added* is what
         `crashresume.added` said of the transcript, once that has been read."""
         entry = message.entry
@@ -789,36 +808,38 @@ class Resumer:
         elif message.entry["message"] == DUE and message.waited >= MESSAGE_HOLD_S * 1000:
             self._close(message, "not-ready")
 
-    def _is_untouched(self, message: _Message, added: tuple[int, bool] | None) -> bool:
+    def _is_untouched(self, message: _Message, added: crashresume.Added | None) -> bool:
         """Whether nobody had the session since it went down, by its transcript,
         as of this turn of the main loop. One that has grown is read on a thread
         first; the answer is good for the length it was read at, and one that grew
-        again is waited for anew. Somebody's closes the message."""
+        again is waited for anew. Somebody's closes the message, and so does one
+        that can't be read."""
         entry = message.entry
         session = self._core.store.get_session(entry["session"])
         try:
             length = os.stat(session.jsonl_path).st_size
         except (AttributeError, TypeError, OSError):
-            added = 0, True
-        else:
-            if length <= entry["size"]:
-                return True
+            self._close(message, "somebody")
+            return False
+        if length <= entry["size"]:
+            return True
         if added is None:
             self._read_added(message, session.jsonl_path)
             return False
-        read, somebodys = added
-        if somebodys:
+        if added.somebodys:
             self._close(message, "somebody")
             return False
-        if read != length:
+        if added.length != length:
             message.free = 0
-        return read == length
+        return added.length == length
 
     def _read_added(self, message: _Message, path) -> None:
         def landed(added) -> None:
             message.reading = False
             if self._over or message not in self._messages:
                 return
+            if added is None:
+                added = crashresume.Added(0, True, True)  # it can't be read
             self._see_to(message, self._try_to_send, added)
             self._end()
 
