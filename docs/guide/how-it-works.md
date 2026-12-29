@@ -188,9 +188,10 @@ the login expired, exactly as it does with the switch off.
 ## What spends tokens
 
 Collins runs Claude on your behalf — against your subscription's usage
-limits — in four places, each with its setting in **Preferences → Token
+limits — in five places, each with its setting in **Preferences → Token
 use** (directly under General) or the **Built-in MCP tools** group right
-below it. Every run Collins makes on your behalf is a headless `claude -p`
+below it. Every run Collins makes on your behalf, but for the message to interrupted
+sessions, is a headless `claude -p`
 from a scratch directory, so
 none of them ever appears as a session, and each passes
 `--strict-mcp-config --tools ""`, so none carries your MCP servers, the
@@ -221,6 +222,11 @@ that dialog has been answered.
   when the CLI's login is found expired at launch or a usage poll is
   refused mid-run, backing off from an hour to a day on repeated failure;
   *Auto-renew the Claude login* turns it off.
+- **Interrupted sessions** — with *Resume interrupted sessions* at *Continue*, and
+  only then (*Reopen* is the default), a session that a crash or a reboot cut off in
+  the middle of a turn is sent one message to go on: a turn of the session itself,
+  with all it loads, and nobody watching. At most once in three hours for a session
+  ([whom it asks](/guide/service#telling-them-to-go-on)).
 - **Built-in MCP tools** — no run of their own, but every enabled tool's
   definition rides in each session's context, `read_terminal` sends the
   panel's text into the conversation, and a session `start_session` starts

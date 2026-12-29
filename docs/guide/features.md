@@ -542,17 +542,20 @@ Enter opens, Esc closes.
   killed, the next start of the service resumes each session whose agent was
   running (`claude --resume`), one after the other: those that were at work
   first, then the ones used last. Nothing is typed into them, so a session that
-  was cut off in the middle of a turn waits at its prompt. The ones you had
+  was cut off in the middle of a turn waits at its prompt, unless you chose
+  *Continue*: those are then sent one message to pick up where they left off,
+  which spends tokens with nobody watching. The ones you had
   archived stay put away, and one that was sandboxed comes back in its sandbox
   or not at all. A session resumed this way that goes down again within three
   hours is left stopped, in case it is what takes the machine down. Permission
   modes, the terminal panel's shells and [access to your
   computer](#client-access) do not come back. **Resume interrupted sessions**
-  (Preferences → *Token use*) is *Reopen*, the default, or *Off*. Either way a
+  (Preferences → *Token use*) is *Reopen*, the default, *Continue* or *Off*. Either way a
   [notification](#knowing-what-s-happening) says which sessions it was and what became of
   them. The service starts with the first window, and the sessions come back then,
   unless you enable its unit; the row says so, and
-  [The service](/guide/service#after-a-crash-or-a-reboot) has the commands, and what
+  [The service](/guide/service#after-a-crash-or-a-reboot) has the commands, whom
+  *Continue* asks and when it does not, and what
   a locked keyring means for `gh` after a reboot.
 - **An orange banner** across the top of the window says when the service
   and the window run different Collins versions, which a package upgrade
@@ -1228,8 +1231,8 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   included). It gets an
   empty stdin and 10 s before it is killed; a program that is missing or
   fails is logged and skipped, and the notification is in the history
-  either way. Sessions left stopped because they went down again soon after they
-  were resumed go to it with a window attached too. *Send test* runs it once with a test notification, whether or
+  either way. Sessions left stopped, or not asked to go on, because they went down again
+  soon after they were resumed go to it with a window attached too. *Send test* runs it once with a test notification, whether or
   not a window is attached, and shows its exit status or why it did not
   run. Empty (the default) runs nothing. A `notify_user` call runs it at
   once. A finished run waits until the session has stood idle for the
@@ -2616,8 +2619,9 @@ model** pickers (each with a **None** option — it replaced the
 *Auto-generate session titles* switch, and is the icon picker's default), an
 **Auto-renew the Claude login** switch (on) for the throwaway run that repairs
 an expired login — off, the usage panel just says to run `claude` yourself —
-**Resume interrupted sessions** (*Reopen* or *Off*) for what a crash or a reboot
-took, which also says when the service, and so the sessions, come back if it does
+**Resume interrupted sessions** (*Reopen*, *Continue* or *Off*) for what a crash or a reboot
+took, where *Continue* is the one choice that has Collins send your sessions a prompt
+nobody asked for ([what it says and to whom](/guide/service#telling-them-to-go-on)), and which also says when the service, and so the sessions, come back if it does
 not start with its machine, and
 the **Model list** row, which is free — followed by a switch for each of the
 **built-in MCP tools** the agent can call, the **status icon**, **Reopen the

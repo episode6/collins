@@ -1815,7 +1815,7 @@ The `Session` is the service's (spec §3.19). The pieces:
     So is that of a launch that started nothing (refused, running, gone): a stamp
     says that Collins started it.
   - **It asks for no session with a live record**, whatever runs there: the entry
-    is `running`, with no stamp. `_spawn_agent` closes a pty with no CLI in front
+    is `running`, with no stamp from the launch. `_spawn_agent` closes a pty with no CLI in front
     as the shell an agent left, and a window's launch still on its way is one too.
     Every other save may fail: the plan in memory is the one that counts.
   - One with no live record whose transcript is longer than the entry's `size` is
@@ -1835,8 +1835,33 @@ The `Session` is the service's (spec §3.19). The pieces:
     the length the transcript had before anything was resumed. In doubt a session
     was not working.
   - `_finish` posts the rows (`_tell`), saves `told`, then removes the plan, so a
-    start that dies in between tells nobody twice. `require_box` can refuse after
+    start that dies in between tells nobody twice. With a message open the plan stays
+    until that is settled (`_end`), and `told_messages` is saved the same way. `require_box` can refuse after
     that: `_no_box` then says so for that session alone, unless the service stops.
+- **The message** (`continue`; `Resumer._owe`, `_deliver`, `_try_to_send`, `_send`) is
+  typed into somebody's agent with nobody watching. An entry is owed one in the step
+  that makes it `resumed` or `running`, off the facts read at the start, and every
+  way of not knowing (no `size`, a reading that took over 60 s, no time in the
+  transcript, one over a day old) owes none. A timer of its own, 500 ms, looks at
+  each. What to keep:
+  - **Never twice.** `sent` goes to the disk through `set_interruption` itself, whose
+    failure sends nothing, and only then is a key written. `due` found by a later
+    start becomes `unsent: restarted`: a session under the keeper has run on, and an
+    adopted record's `turn_seen` and `had_input` start False again.
+  - **Never behind a person.** `turn_seen`, `had_input()` and `closing` of the live
+    record end it at every look, and those know only that pty: what somebody did on
+    one that is gone is in the transcript. Right before the send its length is
+    compared with the entry's `size`; one that grew is read on a thread
+    (`crashresume.added`, 256 KiB at most), and the landing asks every rule and the
+    length again and types in that same turn of the main loop.
+  - An attached window that nobody types in is no input: focus, motion, resize and
+    theme reports are `ptyserver._NOBODYS_INPUT` (a wheel step too; a click counts).
+  - A `running` entry has no stamp from a launch, so the message writes it, before
+    `sent`; with one there already it is `unsent: held` and pushed.
+  - A box free for four looks in a row, no `launch_pending`: a dialog can draw itself
+    right after a first free box. One that never comes free is let go after 180 s.
+  - Typed and no `turn_seen` in 30 s is `not-taken`, told as not asked, and **not
+    typed again**: it may have gone into a dialog.
   Tests: `tests/test_resumer.py` (a fake core and clock over a real state),
   `tests/fixtures/crashresume/`, `scripts/check_crash_resume.py`.
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable

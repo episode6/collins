@@ -405,11 +405,15 @@ def _keep_value_readable(row: Adw.ComboRow) -> None:
             stack.append(first)
 
 
-# What the *Resume interrupted sessions* row offers, by the setting's value. A
-# stored "continue" resumes and tells nobody anything yet, so it is shown as
-# "reopen", and stays stored until the row is changed.
-RESUME_CHOICES = ((crashresume.OFF, N_("Off")), (crashresume.REOPEN, N_("Reopen")))
-RESUME_SUBTITLE = N_("After a crash or restart of the service's machine.")
+# What the *Resume interrupted sessions* row offers, by the setting's value.
+# Its subtitle is the disclosure of what `continue` spends.
+RESUME_CHOICES = (
+    (crashresume.OFF, N_("Off")), (crashresume.REOPEN, N_("Reopen")), (crashresume.CONTINUE, N_("Continue")),
+)
+RESUME_SUBTITLE = N_(
+    "After a crash or restart of the service's machine. Continue also tells sessions that were "
+    "working to go on, which spends tokens with nobody watching."
+)
 # When that is, for a service that does not start with its machine: by
 # `service.status`'s `autostart`. Nothing is said where it does, or can't tell.
 RESUME_STARTS = {
@@ -435,8 +439,8 @@ def _resume_row(state: AppState, on_change: Callable[[], None]) -> Adw.ComboRow:
         # Asked rather than kept from the connect: the service looks as it starts.
         link.send({"t": "service.status"}, weakly.fn(row, _say_when_resumed), lambda _refusal: None)
     row.set_model(Gtk.StringList.new([_(label) for _value, label in RESUME_CHOICES]))
-    off = state.get_setting(crashresume.SETTING) == crashresume.OFF
-    row.set_selected(0 if off else 1)
+    values = [value for value, _label in RESUME_CHOICES]
+    row.set_selected(values.index(state.get_setting(crashresume.SETTING)))
 
     def on_selected(row: Adw.ComboRow, _pspec) -> None:
         # Read by the service at its next start, and by one resuming now.

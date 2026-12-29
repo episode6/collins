@@ -127,7 +127,8 @@ subscribers), or, with `always=True`, whoever is. Four producers call it: `Sessi
 (kind `message`, the agent's text as the body), `ServiceCore._web_notify`
 (kind `web`, at once; session, project and URL empty, the phone's own name in
 the body), `ServiceCore._interrupted_notify` (kind `interrupted`, the same way;
-the one user of `always`, for the sessions the loop guard left stopped) and
+the one user of `always`, for the sessions the loop guard left stopped or did not
+tell to go on) and
 `ServiceCore._push_finished` when `_subscribers` is empty (kind
 `finished`, body `Finished a run`, the item's name and project). A message
 goes at once; a counted finish is **held** (`service/finishpush.py`,
@@ -213,7 +214,8 @@ interface paired a phone or paused pairing; no session, posted by the service
 alone, delivered as a message is; its title is a msgid too, which the mirror
 translates), `interrupted` (what became of the sessions a crash or a reboot took,
 posted by the resumer once it is through, a row for each outcome and none for a
-session the person dealt with: `running`, archived or gone by then; treated as `web` at every site, through `SERVICE_WORDS`). A *message* with no session is a tab's with no
+session the person dealt with: `running`, archived or gone by then; and once its
+messages are settled, who was asked to go on and who was not, `running` ones named; treated as `web` at every site, through `SERVICE_WORDS`). A *message* with no session is a tab's with no
 id yet and `RemoteNotifications._is_news` never announces it, which is why these
 have kinds. Their desktop notifications are sent under the row's id and
 withdrawn when the row is read (`App._unread_words`). Focus states from
