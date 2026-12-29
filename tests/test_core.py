@@ -1731,6 +1731,37 @@ def test_a_cli_that_takes_a_startup_programs_place_is_said_to_run(server, rows, 
     assert _of(rows, pty)[-1]["cli"] is True
 
 
+def test_a_stop_records_the_sessions_whose_cli_ran(app_state, tmp_path, monkeypatch):
+    """Not a shell an agent left, whose session its person had ended, nor a
+    fork under its origin's id, which would name the origin."""
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    core, state = _core_with_state(app_state, tmp_path)
+    monkeypatch.setattr(core.ptys, "_record", None)  # the rows are not the point
+    srv = loopback.LoopbackServer(core)
+    client = srv.connect(lambda *a: None, lambda e: None)
+    left = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f1"
+    forked = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f2"
+    try:
+        stage_cli("sleep 300")
+        runs = spawn_agent(client, tmp_path, session=ORIGIN)["pty"]
+        fork = spawn_agent(client, tmp_path, session=forked, fork=True)["pty"]
+        assert pump(8, lambda: _cli_up(core, runs) and _cli_up(core, fork))
+        stage_cli("read line")
+        shell = spawn_agent(client, tmp_path, session=left)["pty"]
+        client.request({"t": "attach", "pty": shell, "cols": 80, "rows": 24})  # or it would be ended
+        assert pump(8, lambda: _cli_up(core, shell))
+        client.send_input(shell, b"\r")
+        assert pump(8, lambda: _tick(core, shell) or not core.ptys.get(shell).has_running_command())
+        assert {core.sessions[p].session.session_id for p in (runs, fork, shell)} == {ORIGIN, forked, left}
+        done = []
+        assert core.stop_sessions(done=lambda: done.append(True)) == [ORIGIN]
+        assert state.get_resume_on_start() == [ORIGIN]
+        assert pump(20, lambda: bool(done))
+    finally:
+        srv.shutdown()
+        pump(0.5)
+
+
 def test_another_program_in_the_shell_a_cli_left_is_not_the_cli(tmp_path, monkeypatch):
     """An editor or a build started there is no session to bring back; in
     real processes, and at a restart's adoption of one."""

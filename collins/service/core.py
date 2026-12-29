@@ -654,7 +654,10 @@ class ServiceCore:
             log.error("the interruption's plan was not written (%s)", exc)
 
     def _note_run(self) -> None:
-        """This run on record as the last one, once the last one was judged."""
+        """This run on record as the last one, once the last one was judged.
+        What that one's stop ended (`resume_on_start`) was judged with it, and
+        goes: whatever is there at the next start is this run's own, also when
+        its stop is cut short before it says anything."""
         if self.state is None:
             return
         now = time.time()
@@ -667,10 +670,14 @@ class ServiceCore:
                 stopped=0,
                 keeper=keeper_mod.client_identity(self.ptys.keeper),
             )
+        except OSError as exc:
+            log.error("this run was not recorded (%s)", exc)
+        try:
+            self.state.set_resume_on_start([])
             stamps = self.state.get_auto_resumed()
             self.state.set_auto_resumed(crashresume.clean_auto_resumed(stamps, now))
         except OSError as exc:
-            log.error("this run was not recorded (%s)", exc)
+            log.error("what the last run left was not cleared (%s)", exc)
 
     def record_stopping(self) -> None:
         """The stop sequence has begun: what tells a machine that was shut down
@@ -719,7 +726,8 @@ class ServiceCore:
         find is given its hold (`PanelShells.judge`), and the model files of
         ptys not in the table are pruned. **A keeper whose list cannot be
         read leaves everything as it is** (M3): no row dropped, no model
-        pruned, nothing adopted; `keeper_unread` says so. Only this app
+        pruned, nothing adopted; `keeper_unread` says so, and one entry of
+        the list that cannot be read is the whole list. Only this app
         id's rows and files are read or touched (M4). Returns the adopted
         ids."""
         keeper = self.ptys.keeper
@@ -746,12 +754,25 @@ class ServiceCore:
                 )
                 self.mark_keeper_unread("its list could not be read")
                 return []
+        if not all(_readable_entry(entry) for entry in entries):
+            # Each is a pty the keeper holds: passed over, its row would read
+            # as one whose session is gone, and so as one to start again.
+            log.error(
+                "an entry of the keeper's list could not be read: %d row(s) left as they are",
+                len(rows),
+            )
+            for entry in entries:
+                fd = entry.get("fd") if isinstance(entry, dict) else None
+                if _is_int(fd):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            self.mark_keeper_unread("an entry of its list could not be read")
+            return []
         seen: set[int] = set()
         for entry in entries:
-            try:
-                pty_id, pid, fd = int(entry["id"]), int(entry["pid"]), int(entry["fd"])
-            except (KeyError, TypeError, ValueError):
-                continue
+            pty_id, pid, fd = entry["id"], entry["pid"], entry["fd"]
             seen.add(pty_id)
             row = rows.get(pty_id)
             alive = bool(entry.get("alive"))
@@ -788,11 +809,11 @@ class ServiceCore:
                     log.exception("pty %d: no session could be built over the adopted pty", pty_id)
         lost = {pty_id: row for pty_id, row in rows.items() if pty_id not in seen}
         self._note_interruption(lost)  # on the disk before the rows go
-        for pty_id in lost:
+        if lost:
             try:
-                self.state.remove_pty(self.app_id, pty_id)
+                self.state.remove_ptys(self.app_id, lost)
             except OSError as exc:
-                log.error("pty %d: its row's removal was not written (%s)", pty_id, exc)
+                log.error("the removal of the lost rows was not written (%s)", exc)
         self._note_run()
         if rows and not seen:
             log.info("no pty of the %d in the table survived; the rows are dropped", len(rows))
@@ -5427,9 +5448,10 @@ class ServiceCore:
         self, done: Callable[[], None] | None = None, only: set[int] | None = None
     ) -> list[str]:
         """End every session the way *Stop sessions and quit* does (§3.10
-        item 1): the ids of the live agent sessions are recorded as
-        `resume_on_start` (a client reopening its tabs finds them resumable;
-        the next service resumes nothing by itself); each agent session
+        item 1): the ids of the agent sessions whose CLI runs (`Pty.cli_runs`:
+        not a shell an agent left, nor a fork that wears its origin's id) are
+        recorded as `resume_on_start`, for the next start to tell what a
+        machine that was shut down took (`_note_interruption`); each agent session
         runs its graceful close flow (the provider's exit keystrokes, the
         nudges, the worktree dialog answered, its budget, then the pty
         closed: SIGHUP, and SIGKILL after `CLOSE_GRACE_MS`); once every
@@ -5444,7 +5466,8 @@ class ServiceCore:
         ids: list[str] = []
         for record in chosen:
             session_id = getattr(record.session, "session_id", None)
-            if session_id:
+            pty = self.ptys.ptys.get(record.pty_id)
+            if session_id and pty is not None and pty.cli_runs:
                 ids.append(str(session_id))
         if self.state is not None:
             try:
@@ -5737,6 +5760,16 @@ def _spawn_refusal(message: protocol.Message, exc: ptyserver.SpawnError) -> dict
         "failed to start shell: {msg}",
         {"msg": f"{exc.strerror}: {exc.filename}"},
     )
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _readable_entry(entry: object) -> bool:
+    """Whether an entry of the keeper's list names a pty this service can
+    adopt."""
+    return isinstance(entry, dict) and all(_is_int(entry.get(key)) for key in ("id", "pid", "fd"))
 
 
 def spawn_cwd(cwd: object) -> str:

@@ -2013,6 +2013,24 @@ def test_a_ptys_row_is_durable_when_it_says_which_session_runs(app_state, monkey
     assert said == [True, False, False]
 
 
+def test_the_rows_a_start_drops_go_in_one_ordinary_write(app_state, monkeypatch):
+    app, other = "com.example.A", "com.example.B"
+    state = app_state.AppState()
+    row = {"kind": "agent", "cwd": "/tmp", "cols": 80, "rows": 24}
+    for number in (1, 2, 3):
+        state.set_pty(app, number, row)
+    state.set_pty(other, 1, row)
+    said = _durables(app_state, monkeypatch)
+    state.remove_ptys(app, [1, 3, 9])
+    assert said == [False] and app_state.AppState().get_ptys(app) == {2: row}
+    state.remove_ptys(app, [1, 3])
+    state.remove_ptys(app, [])
+    state.remove_ptys("com.example.None", [1])
+    assert said == [False]
+    state.remove_ptys(app, {2: row})
+    assert app_state.AppState().ptys == {other: {"1": row}}
+
+
 def test_a_pending_migration_ends_in_the_durable_write(app_state, monkeypatch):
     app_state._STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     app_state._STATE_FILE.write_text("{}")

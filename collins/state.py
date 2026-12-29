@@ -1049,8 +1049,8 @@ SHARED_KEYS: dict[str, SharedKey] = {
         SharedKey("session_forwards", MAP, _map_of(_is_str)),
         SharedKey("pending_detaches", MAP, _map_of(lambda v: isinstance(v, dict))),
         # The sessions a stopping service ended (§3.10 item 1, PR-1.12b):
-        # written by the service alone when it restarts or is stopped; a
-        # client reopening its tabs finds them resumable.
+        # written by the service alone as it stops, read and emptied by the
+        # next one's start.
         SharedKey("resume_on_start", LIST, _clean_set, writable=False),
         SharedKey("ptys", MAP, _clean_ptys, writable=False),
         SharedKey("pty_next_id", MAP, _clean_next_id, writable=False),
@@ -1260,8 +1260,9 @@ class AppState:
         # evidence needed to finish the pairing after a restart (see
         # service.bgagents.BackgroundAgents.replay).
         self.pending_detaches: dict[str, dict] = {}
-        # The session ids the service ended on its last stop (resumable by
-        # a client reopening them; split-service spec §3.10, PR-1.12b).
+        # The session ids the service ended on its last stop, those whose CLI
+        # ran, for the next start to judge (ServiceCore._note_interruption)
+        # and empty (split-service spec §3.10, PR-1.12b).
         self.resume_on_start: list[str] = []
         # Whether the service has looked, once, for sessions that were archived
         # while they ran by a version that left them running, and told of them
@@ -1586,7 +1587,12 @@ class AppState:
         touched both calls both. *durable*: synced to the disk before it
         returns, for what has to outlive a machine that goes down (the
         sessions that run, and what a start makes of the last run); a sync
-        costs milliseconds, so nothing else asks for one."""
+        costs milliseconds or more, so nothing else asks for one. It says that
+        the record was on the disk then, and no more: the next ordinary save
+        puts an unsynced file in its place, and what a power loss leaves of
+        the two is the filesystem's to say (ext4 and btrfs keep one whole;
+        elsewhere the file can be lost, and with it the record: the start
+        after finds no interruption)."""
         if self._migration_pending:
             self._commit_migration(durable)
             return
@@ -2266,8 +2272,8 @@ class AppState:
     # -- what a stopping service leaves behind (§3.10, PR-1.12b)
 
     def set_resume_on_start(self, session_ids: list[str]) -> None:
-        """The sessions the service ended on its way out, for a client to
-        reopen: written by the service alone."""
+        """The sessions the service ended on its way out; none once the next
+        start has read them. Written and read by the service alone."""
         ids = [s for s in dict.fromkeys(session_ids) if isinstance(s, str) and s]
         if ids == self.resume_on_start:
             return
@@ -2344,6 +2350,20 @@ class AppState:
 
     def remove_pty(self, app_id: str, pty_id: int) -> None:
         self.set_pty(app_id, pty_id, None)
+
+    def remove_ptys(self, app_id: str, pty_ids: Iterable[int]) -> None:
+        """The rows a start found no pty for, in one ordinary save: what they
+        said is in the interruption's plan by then, and the durable record of
+        the run follows. Rows that come back beside a plan are merged with it."""
+        app_id = str(app_id)
+        gone = {str(int(pty_id)) for pty_id in pty_ids}
+        rows = self.ptys.get(app_id) or {}
+        left = {k: v for k, v in rows.items() if k not in gone}
+        if len(left) == len(rows):
+            return
+        others = {k: v for k, v in self.ptys.items() if k != app_id}
+        self.ptys = {**others, app_id: left} if left else others
+        self.save()
 
     def get_ptys(self, app_id: str) -> dict[int, dict]:
         """The rows of *app_id*'s service, by pty id."""

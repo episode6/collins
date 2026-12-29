@@ -107,8 +107,8 @@ socket, listens, then `sd_notify`s ready. `SIGTERM` / `SIGINT` / a client's
 with the keeper present `ServiceCore.suspend` (every model saved, the
 masters closed, every session left running for the next service,
 `resume_on_start` emptied), without one every
-session ended as *Stop Sessions and Quit* does with its id recorded as
-`resume_on_start`; exit 0 either way (so a unit's `Restart=on-failure`
+session ended as *Stop Sessions and Quit* does, the ids of those whose CLI ran
+recorded as `resume_on_start`; exit 0 either way (so a unit's `Restart=on-failure`
 leaves it down). **What a crash or a reboot took is found at the next
 start** (`crashresume.py`, GTK-free and pure;
 `~/specs/collins/resume-after-crash.md` is the design): the last run left its
@@ -119,7 +119,12 @@ interruption, as every ordinary restart is. The sessions they name are written
 as a plan (`interruptions`) **before** those rows go; nothing resumes them yet
 (`start_resume` logs the plan and removes it). Those records, and a row that
 comes, goes or changes its session or its `cli`, are the only durable saves
-(`AppState.save(durable=True)`, an fsync). The service's unit is
+(`AppState.save(durable=True)`, an fsync; the lost rows go in one ordinary save,
+`remove_ptys`, between two durable ones). **A durable save promises that the
+record was on the disk at that moment, not that it stays**: the next ordinary save
+replaces the file unsynced, and what a power loss leaves then is the filesystem's
+to say. ext4 and btrfs keep one of the two whole; elsewhere the file can be lost,
+and the next start finds no interruption. The service's unit is
 `After=collins-keeper.service`, so that a shutdown stops the service first and
 its rows outlive the sessions. `collins-service --check`, `--print-socket` and `--install-server-units` (`service/units.py`: the two user units for a pip or pipx install, no GTK) are the
 headless box's helpers. `data/collins-service.service` is its systemd
@@ -1033,7 +1038,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The last run of each app id's service: its boot id, when it started, when its stop began (0 while it runs) and its keeper's pid and start time (`crashresume.clean_service_run`) | `state.json` (`service_runs`, the service's alone, every write synced to the disk) |
 | The sessions an interruption took, by app id, from the start that finds it on (`crashresume.new_plan`: its kind, when, and per session a state and its transcript's size at that moment) | `state.json` (`interruptions`, the service's alone, synced) |
 | When each session was last resumed by itself (session id → time, three hours of it, the loop guard's) | `state.json` (`auto_resumed`, the service's alone, synced) |
-| The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
+| The sessions the last stop ended whose CLI ran (none when a keeper kept them running), read by the next start, which takes them as interrupted after a reboot and empties the list; no client reads it, a window reopens its own `open_tabs` | `state.json` (`resume_on_start`, the service's alone) |
 | What a session's launch able to route needs (the tools found, the reach socket, the pty, and as `env` the variables of `reach_session_env`; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
 | Each session's own variables (session id → its `NAME=value` lines as typed; a forward carries them, removed with the session's other records), over the settings `session_env` and `reach_session_env` | `state.json` (`session_envs`, the service's alone, by `env.set`: `AppState.session_env` / `set_session_env`) |

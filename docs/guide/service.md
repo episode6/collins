@@ -274,9 +274,10 @@ The keeper ends each child it holds (SIGHUP, then SIGKILL) and exits. A
 service stopped with no keeper ends every foreground session the way
 *Stop Sessions and Quit* does: each agent is asked to exit (the CLI's own
 exit keystrokes, a worktree dialog answered, a bounded wait, then the
-process ended for good), its session id is recorded (`resume_on_start` in
-`state.json`), and the service exits 0, so the unit does not restart it by
-itself; the next window starts it again and finds the sessions resumable.
+process ended for good), the session ids of those that were running are
+recorded (`resume_on_start` in `state.json`, until the next start), and the
+service exits 0, so the unit does not restart it by itself; the next window
+starts it again and finds the sessions resumable.
 *Restart service* runs the same stop sequence (`service.restart`) and
 exits as cleanly; the window that asked reconnects and starts it again.
 

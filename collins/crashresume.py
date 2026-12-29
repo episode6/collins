@@ -31,6 +31,9 @@ misreadings of the rest:
 - The service stopped, the keeper then stopped by hand, the machine then
   rebooted before any service ran: ``reboot``, so sessions the person had
   ended come back, idle. Nothing on disk tells this from a reboot.
+- The same of a service with no keeper (``COLLINS_KEEPER=none``) that was
+  stopped by hand, the machine then rebooted before any service ran: the
+  sessions that stop ended come back.
 - ``systemctl --user restart collins-keeper.service`` with no service
   running: ``killed``.
 - A shutdown with no systemd unit: the service and the keeper are signalled

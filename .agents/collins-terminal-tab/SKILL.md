@@ -1778,14 +1778,22 @@ The `Session` is the service's (spec §3.19). The pieces:
   (`main.find_keeper_at_start`: the same, another, one started here over a
   killed one's pid file or not, none). The order in `adopt_ptys` is the point:
   the plan is on the disk, then the rows go, then this run replaces the last
-  one. A keeper that can't be read stops all three, and such a run records
+  one and empties `resume_on_start` (what a stop with no keeper ended: only
+  sessions whose row had `cli`, read for a reboot alone, by no client). A keeper
+  that can't be read stops all of it, and **one entry of its list without an
+  integer `id`, `pid` or `fd` is such a keeper**, seen in a pass before anything
+  is adopted: that pty runs, and its row passed over would be a session to start
+  again. Such a run records
   neither its start nor its stop, so the next start is judged by the last
   readable one. `record_stopping` is the first thing `Service.stop` does: a
   machine that goes down a moment later was shut down, not crashed. Nothing
   resumes a plan yet: `start_resume` logs and removes it. **Every one of these
   writes is durable, and only they and the rows that say which session runs**
   (`AppState.set_pty`: a row added or removed, its `session`, `minted` or
-  `cli`): a sync costs milliseconds on the main loop. Tests:
+  `cli`): a sync costs milliseconds or more on the main loop, so the rows a start
+  drops go in one ordinary save (`remove_ptys`), the plan being on the disk and
+  the run's record next. What a durable save promises ends with the next ordinary
+  one (`AppState.save`). Tests:
   `tests/test_crashresume.py`, `tests/test_interruption.py` (a real service
   taken through a restart, a reboot, a crash and a kill by `COLLINS_BOOT_ID`).
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable

@@ -5,6 +5,7 @@ the rows go, this run put on record after them, and neither where the keeper
 could not be read. The classifier itself is `tests/test_crashresume.py`'s."""
 
 import json
+import os
 import shutil
 import signal
 import time
@@ -19,7 +20,10 @@ from collins.service.core import ServiceCore
 
 APP, OTHER = "com.example.Here", "com.example.Elsewhere"
 BOOT, LAST_BOOT = "boot-now", "boot-before"
-STATE_WRITES = ("set_interruption", "remove_pty", "set_service_run", "set_auto_resumed", "set_pty")
+STATE_WRITES = (
+    "set_interruption", "remove_pty", "remove_ptys", "set_service_run", "set_resume_on_start",
+    "set_auto_resumed", "set_pty",
+)
 
 
 def sid(n: int) -> str:
@@ -60,6 +64,7 @@ def last(app_state, projects_dir, tmp_path):
         ids = projects_dir[1]
         root = projects_dir[0]
         wrote: list[tuple] = []
+        saves: list[bool] = []  # each save of it, and whether it was durable
 
         def left(self, *rows, boot=LAST_BOOT, stopped=0.0, app=APP):
             for number, row in enumerate(rows, 1):
@@ -77,6 +82,13 @@ def last(app_state, projects_dir, tmp_path):
                     return _real(*args, **fields)
 
                 setattr(self.state, name, spy)
+            self.saves, save = [], self.state.save
+
+            def saved(durable=False):
+                self.saves.append(durable)
+                save(durable=durable)
+
+            self.state.save = saved
             core = ServiceCore(state=self.state, state_dir=tmp_path / "pty", app_id=APP)
             core.attach_keeper(client if client is not None else FakeKeeper())
             core.set_start_facts(boot, word)
@@ -96,10 +108,12 @@ def test_the_plan_is_on_the_disk_before_the_rows_go(last):
     last.left(agent(one), shell, agent(two), agent(sid(9)))
     last.state.set_pty(OTHER, 1, agent(sid(8)))
     core = last.start()
-    # Each once, in this order, with no row gone before the plan was written.
+    # Each once, in this order, with no row gone before the plan was written;
+    # the four rows are one save, and it needs no sync.
     assert [name for name, *_ in last.wrote] == [
-        "set_interruption", *["remove_pty", "set_pty"] * 4, "set_service_run", "set_auto_resumed",
+        "set_interruption", "remove_ptys", "set_service_run", "set_resume_on_start", "set_auto_resumed",
     ]
+    assert last.saves == [True, False, True]
     plan = last.plan()
     assert (plan["kind"], plan["last_up"], plan["down"], plan["told"]) == ("crash", 1000.0, 0, False)
     sizes = [p.stat().st_size for p in (
@@ -125,18 +139,34 @@ def test_a_machine_that_was_shut_down_is_a_reboot_and_brings_what_the_stop_ended
     plan = last.plan()
     assert plan["kind"] == "reboot" and plan["down"] == 2000.0
     assert [e["session"] for e in plan["entries"]] == [sid(1), sid(2)]
-    assert last.state.get_resume_on_start() == [sid(2), sid(1)]  # left for the clients
+    assert last.state.get_resume_on_start() == []  # taken
     core.shutdown()
 
 
-def test_what_a_stop_with_no_keeper_ended_comes_back_after_a_reboot_alone(last):
+@pytest.mark.parametrize("boot, word, planned", [
+    (LAST_BOOT, crashresume.KEEPER_NONE, False),
+    (LAST_BOOT, crashresume.KEEPER_REPLACED, False),
+    (BOOT, crashresume.KEEPER_STARTED_CLEAN, True),
+])
+def test_what_a_stop_with_no_keeper_ended_comes_back_after_a_reboot_alone(last, boot, word, planned):
+    """And either way it is the next start's alone to read: a later one has
+    another stop's before it."""
     last.state.set_resume_on_start([sid(2)])
     last.left(stopped=2000.0)
-    assert last.start(boot=LAST_BOOT, word=crashresume.KEEPER_NONE) and last.plan() is None
+    last.start(boot=boot, word=word)
+    plan = last.plan()
+    assert ([e["session"] for e in plan["entries"]] == [sid(2)]) if planned else plan is None
+    assert last.state.get_resume_on_start() == []
+
+
+def test_a_stop_cut_short_brings_back_nothing_of_the_one_before(last):
+    """A stop that recorded itself and was killed there says nothing of the
+    sessions it was ending, and an older stop's list is not taken for its own."""
+    last.state.set_resume_on_start([sid(2)])
     last.left(stopped=2000.0)
-    assert last.start(boot=LAST_BOOT, word=crashresume.KEEPER_REPLACED) and last.plan() is None
-    last.left(stopped=2000.0)
-    assert last.start() and [e["session"] for e in last.plan()["entries"]] == [sid(2)]
+    last.start(boot=LAST_BOOT, word=crashresume.KEEPER_NONE).record_stopping()
+    last.start()
+    assert last.state.get_service_run(APP)["boot"] == BOOT and last.plan() is None
 
 
 @pytest.mark.parametrize("boot, word", [
@@ -161,6 +191,7 @@ def test_an_interruption_that_took_nothing_to_resume_writes_no_plan(last):
 def test_a_keeper_that_cannot_be_read_leaves_everything_as_it_was(last, app_state, tmp_path, how):
     """Its sessions live: no plan, no row gone, and the record stays the last
     readable start's, which the next one is judged by; the stop included."""
+    last.state.set_resume_on_start([sid(2)])
     last.left(agent(sid(1)), stopped=2000.0)
     before = json.loads(app_state._STATE_FILE.read_text())
     state = app_state.AppState()
@@ -176,6 +207,43 @@ def test_a_keeper_that_cannot_be_read_leaves_everything_as_it_was(last, app_stat
     core.start_resume()
     after = json.loads(app_state._STATE_FILE.read_text())
     assert after == before and after["ptys"][APP]
+    core.shutdown()
+
+
+@pytest.mark.parametrize("boot, word", [
+    (BOOT, crashresume.KEEPER_STARTED_CLEAN), (LAST_BOOT, crashresume.KEEPER_REPLACED),
+], ids=["reboot", "killed"])
+@pytest.mark.parametrize("broken", [
+    {"pid": "x"}, {"pid": None}, {"id": "x"}, {"id": True}, {"fd": None}, None,
+], ids=str)
+def test_an_entry_of_the_list_that_cannot_be_read_is_an_unread_keeper(
+    last, app_state, tmp_path, boot, word, broken
+):
+    """The keeper holds that pty: were it passed over, its row would name a
+    session that runs as one to start again. The other entries' descriptors
+    are closed, and nothing of theirs is adopted."""
+    last.state.set_resume_on_start([sid(3)])
+    last.left(agent(sid(1)), agent(sid(2)), stopped=2000.0)
+    before = json.loads(app_state._STATE_FILE.read_text())
+    mine = [os.open(os.devnull, os.O_RDONLY | os.O_CLOEXEC) for _ in range(2)]
+    entries = [{"id": n, "pid": os.getpid(), "fd": fd, "alive": True} for n, fd in enumerate(mine, 1)]
+    held = [entries[0], {**entries[1], **broken} if broken is not None else "junk"]
+    closed, close = [], os.close
+    core = ServiceCore(state=app_state.AppState(), state_dir=tmp_path / "pty", app_id=APP)
+    core.attach_keeper(FakeKeeper(held))
+    core.set_start_facts(boot, word)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "close", lambda fd: (closed.append(fd), close(fd))[1])
+        assert core.adopt_ptys() == []
+    handed = [e["fd"] for e in held if isinstance(e, dict) and e["fd"] is not None]
+    assert closed == handed
+    for fd in set(mine) - set(handed):
+        close(fd)  # the one no entry said
+    assert core.keeper_unread and core.keeper_unread_reason == "an entry of its list could not be read"
+    assert core.ptys.ptys == {} and core.sessions == {}
+    core.start_resume()
+    after = json.loads(app_state._STATE_FILE.read_text())
+    assert after == before and len(after["ptys"][APP]) == 2
     core.shutdown()
 
 
@@ -210,10 +278,11 @@ def test_a_state_that_cannot_be_written_stops_neither_the_start_nor_the_stop(las
     monkeypatch.setattr(last.state.__class__, "save", full)
     core = last.start()
     names = [name for name, *_ in last.wrote]
-    assert {"set_interruption", "set_service_run"} <= set(names) and names.count("remove_pty") == 2
+    assert {"set_interruption", "remove_ptys", "set_service_run"} <= set(names)
+    assert last.state.get_ptys(APP) == {}
     core.record_stopping()
     assert core.suspend() == 0
-    for said in ("plan was not", "removal was not", "run was not recorded", "record was not updated"):
+    for said in ("plan was not", "the lost rows was not", "run was not recorded", "was not updated"):
         assert said in caplog.text
     monkeypatch.undo()
 

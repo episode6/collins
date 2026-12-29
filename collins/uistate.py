@@ -97,8 +97,10 @@ def write_json_atomic(path: Path, payload: object, durable: bool = False) -> Non
     rename, so a crash mid-write leaves the old file whole. The file is this
     user's alone (a session's variables may hold a secret), also over one
     that was not. The parent directory is created. With *durable* it is on
-    the disk when this returns, and so outlives a power loss a moment later:
-    the file is synced before the rename and its directory after it."""
+    the disk when this returns: the file is synced before the rename and its
+    directory after it. That holds until the next write that is not durable,
+    whose file takes its place unsynced: ext4 and btrfs keep one of the two
+    whole through a power loss, another filesystem may keep neither."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     text = json.dumps(payload, indent=2, ensure_ascii=False)
