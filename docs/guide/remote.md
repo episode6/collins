@@ -235,7 +235,9 @@ an active login; where polkit asks for an administrator instead, run it as
   a logout that tears the session down. `loginctl enable-linger` is the
   first step on a box with no desktop; `--check`'s `lingering:` line
   says `off` with the command to run, for your user, until it is done (it
-  is a note, not a failure: the exit status stays 0).
+  is a note, not a failure: the exit status stays 0). Its `start at boot:` line
+  says whether the service starts with the box, or only when a window
+  connects.
 - **`claude` on the login shell's `PATH`.** The service starts terminals
   with your login shell's environment, so `~/.local/bin/claude` is found
   the way your shell finds it: both the login profile

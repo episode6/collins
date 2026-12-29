@@ -63,6 +63,9 @@ exits 1 when no service came up:
 collins-service --print-socket
 ```
 
+Whether it also starts by itself, with its machine or at a login, is `autostart`
+in the reply to `service.status`.
+
 Beside the socket the service writes `local-proof`, 32 random bytes in a
 0600 file minted at each start. It is what a client reads to prove it
 shares the service's filesystem; see [The local proof](#the-local-proof).
@@ -494,6 +497,13 @@ its pages, and when pairing is paused. It is about no session (`session` is
 empty), and its `title` is, like its `msgid`, a fixed English text that a client
 may translate. It is worth announcing, also when a client finds it unread in the
 snapshot: whoever did not just pair a phone wants to know.
+
+A row of kind `interrupted` says what became of sessions whose agents were running
+when the server's machine went down, or when their processes were killed: which the
+server resumed by itself, which it left stopped. It has no `session`, its `title` and
+`msgid` are fixed English texts as a `web` row's are, and its `args` carry how many
+sessions (`n`) and some of their names (`names`). It is worth announcing in the same
+way, since it is posted as the server starts and there is seldom a client by then.
 
 ## A minimal client
 

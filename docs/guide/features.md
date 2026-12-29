@@ -548,9 +548,12 @@ Enter opens, Esc closes.
   hours is left stopped, in case it is what takes the machine down. Permission
   modes, the terminal panel's shells and [access to your
   computer](#client-access) do not come back. **Resume interrupted sessions**
-  (Preferences → *Token use*) is *Reopen*, the default, or *Off*. The service
-  starts with the first window unless you enabled its unit; see
-  [The service](/guide/service#after-a-crash-or-a-reboot).
+  (Preferences → *Token use*) is *Reopen*, the default, or *Off*. Either way a
+  [notification](#knowing-what-s-happening) says which sessions it was and what became of
+  them. The service starts with the first window, and the sessions come back then,
+  unless you enable its unit; the row says so, and
+  [The service](/guide/service#after-a-crash-or-a-reboot) has the commands, and what
+  a locked keyring means for `gh` after a reboot.
 - **An orange banner** across the top of the window says when the service
   and the window run different Collins versions, which a package upgrade
   leaves until each restarts. When the service is the older one it offers
@@ -1198,16 +1201,19 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   keeps ringing is counted, and rings, at most once every 5 seconds. A row
   that arrived while no window was attached is in the history, unread, and
   is not announced again when one opens, but for a phone
-  [paired](#pair-a-phone) meanwhile: the next window says so.
+  [paired](#pair-a-phone) meanwhile and for what became of sessions that a
+  [crash or a reboot](/guide/service#after-a-crash-or-a-reboot) took: the next
+  window says so.
 - **A command for when nobody is looking.** When no window is attached to the
-  service, a `notify_user` call, a finished run or a phone being
-  [paired](#pair-a-phone) has no card or desktop notification to go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
+  service, a `notify_user` call, a finished run, a phone being
+  [paired](#pair-a-phone) or a word on the sessions a crash took has no card or
+  desktop notification to go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
   to have the service run a program instead, on the service's machine:
   a script around your push service's CLI, a `curl` to ntfy, anything. It
   is a command line split like a shell would split it, but never run by
   one: no `$VAR`, no pipes, no `~`. The notification is in its environment instead, as
-  `COLLINS_NOTIFY_KIND` (`message`, `finished`, `web` for the web interface, or
-  `test` for *Send test*),
+  `COLLINS_NOTIFY_KIND` (`message`, `finished`, `web` for the web interface,
+  `interrupted` for what a crash or a reboot did, or `test` for *Send test*),
   `COLLINS_NOTIFY_TITLE` (the session's name), `COLLINS_NOTIFY_BODY`,
   `COLLINS_NOTIFY_SESSION`, `COLLINS_NOTIFY_PROJECT` and
   `COLLINS_NOTIFY_URL` (the session's page on claude.ai, which a phone can
@@ -1216,12 +1222,14 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   script does the rest (`exec curl -d "$COLLINS_NOTIFY_TITLE:
   $COLLINS_NOTIFY_BODY" ntfy.sh/mytopic`). Quote them: the body and the
   title are the agent's own words (for `web`, the body holds the name the phone
-  gave itself, and the session, project and URL are empty), never to be `eval`ed. It runs with the environment
+  gave itself, and the session, project and URL are empty, as they are for
+  `interrupted`), never to be `eval`ed. It runs with the environment
   the service starts your terminals with (your login shell's `PATH`
   included). It gets an
   empty stdin and 10 s before it is killed; a program that is missing or
   fails is logged and skipped, and the notification is in the history
-  either way. *Send test* runs it once with a test notification, whether or
+  either way. Sessions left stopped because they went down again soon after they
+  were resumed go to it with a window attached too. *Send test* runs it once with a test notification, whether or
   not a window is attached, and shows its exit status or why it did not
   run. Empty (the default) runs nothing. A `notify_user` call runs it at
   once. A finished run waits until the session has stood idle for the
@@ -2609,7 +2617,8 @@ model** pickers (each with a **None** option — it replaced the
 **Auto-renew the Claude login** switch (on) for the throwaway run that repairs
 an expired login — off, the usage panel just says to run `claude` yourself —
 **Resume interrupted sessions** (*Reopen* or *Off*) for what a crash or a reboot
-took, and
+took, which also says when the service, and so the sessions, come back if it does
+not start with its machine, and
 the **Model list** row, which is free — followed by a switch for each of the
 **built-in MCP tools** the agent can call, the **status icon**, **Reopen the
 last session**, a **Sandbox** group — **Sandbox new sessions**, **Skip

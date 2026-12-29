@@ -128,7 +128,12 @@ the transcript had at the start that found it), under the setting
 **It asks for no session that has a live pty**, whatever runs in it: a client that
 opened the session first keeps it. A stop leaves the plan
 to the next start, a keeper that can't be read leaves it waiting with the rows, and
-one over an hour old when it is taken up starts nothing.
+one over an hour old when it is taken up starts nothing. **The person is told once
+the last entry is settled**: a notification of kind `interrupted`, no session, for
+each thing that became of them (`resumer`'s msgids, `ServiceCore._interrupted_notify`),
+a word of the service's own as the web interface's is. The one on sessions the guard
+left stopped runs the `notify_command` whoever is attached (`sink(always=True)`), and
+no other row does.
 Those records, and a row that
 comes, goes or changes its session or its `cli`, are the only durable saves
 (`AppState.save(durable=True)`, an fsync; the lost rows go in one ordinary save,
@@ -140,7 +145,10 @@ and the next start finds no interruption. The service's unit is
 `After=collins-keeper.service`, so that a shutdown stops the service first and
 its rows outlive the sessions. `collins-service --check`, `--print-socket` and `--install-server-units` (`service/units.py`: the two user units for a pip or pipx install, no GTK) are the
 headless box's helpers. `data/collins-service.service` is its systemd
-user unit, never enabled by a package; every system channel ships the
+user unit, never enabled by a package: `service.status`' `autostart` (`main.autostart`,
+asked once at a start, on a thread) and `--check`'s `start at boot:` line say whether
+it starts with the machine (`boot`), at a login (`login`) or with the first window
+(`window`), and enabling it is the person's; every system channel ships the
 service, the keeper, `collins-client` and both units as a `collins-service` package that
 installs alone on a headless box, the window's `collins` package depending
 on it (one wheel; `collins-packaging-and-ci`). **The keeper**
@@ -819,8 +827,9 @@ it, all stay paired, and one that fails leaves the old one served with `problem`
 socket. Each pairing and each
 pause is a notification of kind `web`, a row with no session
 (`notifycenter.KIND_WEB`, posted by the service alone), which also runs the
-`notify_command` when no client is subscribed and, alone among kinds, is announced
-by a window that finds it unread in its snapshot (once per process). **A POST must come from
+`notify_command` when no client is subscribed and, as `notifycenter.SERVICE_WORDS`
+alone are (it and `interrupted`), is announced by a window that finds it unread in
+its snapshot (once per process). **A POST must come from
 a page of ours**: the early handler requires `Origin` to be exactly `https://`
 and the `Host` it accepted, and `Sec-Fetch-Site`, when sent, to be
 `same-origin`; every signed-in form carries the device's CSRF field besides. That

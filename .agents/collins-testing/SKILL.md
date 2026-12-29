@@ -479,7 +479,9 @@ before the service, which on the same boot reads as *another keeper* (`killed`),
 the scenario of a stop by hand lets the service start its own (`COLLINS_KEEPER=none`
 in the check's environment as `start_keeper` reads it, not in the service's); and
 `COLLINS_RESUME_SETTLE_S` / `COLLINS_RESUME_STAGGER_S` shorten the resumer's waits,
-beside the debug API alone.
+beside the debug API alone. A plan can also be staged: `interruptions` in the
+`state.json` of a service that is not running, `found` now
+(`check_tabless_notifications.py`, for what the person is told).
 
 **A check ends what it started, however it ends.** `e2e_service` starts the
 service and the keeper in sessions of their own, with `PR_SET_PDEATHSIG` and with

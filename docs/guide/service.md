@@ -257,12 +257,34 @@ next starts once the last one's agent is up. It types nothing into them.
   Quit*, or stopping both units on a machine that stays up brings nothing back.
 
 **Resume interrupted sessions** (Preferences → *Token use*) is *Reopen*, the
-default, or *Off*, which leaves them all stopped. The service's log says what
-became of each (`journalctl --user -u collins-service.service`).
+default, or *Off*, which leaves them all stopped.
 
-The service has to run for any of it. By default it starts with the first
-window. To have it start with the machine, enable its unit and lingering:
-`systemctl --user enable collins-service.service` and `loginctl enable-linger`.
+**Collins tells you what became of them**, in the
+[notification history](./features#knowing-what-s-happening): how many were resumed, stopped
+(with *Off*), left stopped because they went down again, or not resumed for some
+other reason, with the names of the first three. The next window announces it, once.
+With no window attached it goes to the
+[notification command](./features#knowing-what-s-happening) too, as kind `interrupted`; the
+sessions left stopped because they went down again go there even when one is, since
+something keeps ending them. The service's log says what became of each
+(`journalctl --user -u collins-service.service`).
+
+**To have them back without a window**, the service has to start with the machine.
+By default it starts with the first window. Enable its unit, and lingering so that
+it does not wait for a login:
+
+```bash
+systemctl --user enable collins-service.service
+loginctl enable-linger "$USER"
+```
+
+`collins-service --check` says which of the two is missing, and so does the
+*Resume interrupted sessions* row.
+
+After a reboot the login keyring is locked until you log in with your password (or
+unlock it by hand, on a machine that logs in by itself). `gh` keeps its login there,
+so a session resumed before that finds it logged out, and
+so does Collins. Unlock the keyring and it works again, with nothing to restart.
 
 **The protocol mismatch dialog.** A service and a window speak the same
 protocol or one apart; outside that the window refuses to connect and names
@@ -368,6 +390,8 @@ service inherits it. On a headless box two things need doing first, and
 $ collins-service --check
 service:      0.2.0, app id com.episode6.Collins
 lingering:    off (on a headless box the service and its sessions end at the last logout; to keep them: loginctl enable-linger you)
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
@@ -378,6 +402,14 @@ reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 web:          off
 units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
+
+`start at boot:` says when the service starts by itself: *yes*, with the machine;
+*at login*, its unit being enabled and lingering off; *no*, only with the first
+window, with the commands that change it; or *unknown*, and why. `resume:` is the
+*Resume interrupted sessions* setting (`off`, `reopen`), which is what makes the
+other matter: sessions come back when the service does
+([After a crash or a reboot](#after-a-crash-or-a-reboot)). Neither makes `--check`
+exit 1.
 
 `shell:` names the shell the capture used and what it read: *login profile
 and interactive rc read*; *login profile read; the interactive rc handed the

@@ -549,8 +549,12 @@ downloads of each version, see the
   down, or the processes that hold the sessions are killed, the next start of
   the service resumes the sessions that were running, one after the other, with
   nothing typed into them. One that goes down again within three hours of that
-  stays stopped. *Resume interrupted sessions* in Preferences → *Token use*
-  turns it off. See [The service](/guide/service#after-a-crash-or-a-reboot).
+  stays stopped. A notification says what became of them, and goes to the
+  *Notification command* when no window is there. *Resume interrupted sessions* in
+  Preferences → *Token use* turns it off. The service starts with the first window
+  unless its unit is enabled: that row says so, and `collins-service --check` has a
+  `start at boot:` and a `resume:` line. See
+  [The service](/guide/service#after-a-crash-or-a-reboot).
 - **A reboot stops the service before its sessions.** The service's systemd
   unit is now ordered after the keeper's, so when the machine shuts down the
   service has recorded which sessions were running before they end. The
