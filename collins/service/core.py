@@ -30,8 +30,8 @@ Sandboxed chip's requests (`sandbox`, `start_sandbox`), the diffs' marks
 here imports GTK.
 
 **The service decides which keys a client writes** (`state.set`): every
-key of `state.SHARED_KEYS` but the three only the service writes
-(``service_id``, ``ptys``, ``pty_next_id``), and `settings` one service
+key of `state.SHARED_KEYS` but those only the service writes
+(``service_id``, ``ptys``, ``pty_next_id``, ...), and `settings` one service
 setting at a time; a device setting, which lives in the client's
 ui-state.json and never reaches the service, is `refused`, and so is a
 value the key's cleaner would drop, a setting the catalogue
@@ -168,6 +168,7 @@ from .. import (
     bgblock,
     chats,
     clisetup,
+    crashresume,
     mcptools,
     newchat,
     notifycenter,
@@ -447,6 +448,7 @@ class ServiceCore:
             on_output=self._on_pty_output,
             on_role=self._on_pty_role,
             on_detach=self._on_pty_detach,
+            on_keeper=self._on_new_keeper,
         )
         # The panel shells: whose each is, and what ends one (panelshells).
         self.shells = panelshells.PanelShells(self)
@@ -595,6 +597,12 @@ class ServiceCore:
         self.keeper_unread = False
         self.keeper_unread_reason = ""
         self.keeper_unread_pid: int | None = None  # the unread keeper's pid, when known
+        # What `adopt_ptys` tells an interruption by (`set_start_facts`): with
+        # neither said it finds none. And whether this run is the one
+        # `service_runs` has on record.
+        self._boot = ""
+        self._keeper_word = crashresume.KEEPER_NONE
+        self._run_recorded = False
 
     # -- the keeper and the adoption (PR-3.6, §3.10 item 2)
 
@@ -605,13 +613,105 @@ class ServiceCore:
         self.ptys.keeper = client
         self.ptys._keeper_restart = restart
 
+    def set_start_facts(self, boot: str, keeper: str) -> None:
+        """This boot of the machine (`crashresume.boot_id`) and what the start
+        found of the keeper (`crashresume.keeper_word`), before `adopt_ptys`."""
+        self._boot = boot
+        self._keeper_word = keeper
+
+    def _note_interruption(self, lost: dict[int, dict]) -> None:
+        """The rows the keeper has no pty for, about to go: when they went with
+        the machine or with the processes that ran them (`crashresume.
+        classify`), the sessions they name are kept first, as the plan
+        `start_resume` takes up."""
+        if self.state is None:
+            return
+        resume_ids = self.state.get_resume_on_start()
+        prev = self.state.get_service_run(self.app_id)
+        kind = crashresume.classify(prev, self._boot, self._keeper_word) if lost or resume_ids else None
+        if kind is None:
+            return
+        provider = providers.get_provider("claude")
+
+        def size_of(session_id: str, cwd: str) -> int | None:
+            try:
+                path = self._transcript_for(provider, session_id, cwd)
+                return os.stat(path).st_size if path else None
+            except OSError:
+                return None
+
+        # What a stop with no keeper ended by itself counts for a reboot
+        # alone: within one boot somebody asked for that stop.
+        ended = resume_ids if kind == crashresume.REBOOT else []
+        entries = crashresume.candidates(lost, ended, size_of)
+        if not entries:
+            return
+        left = self.state.get_interruption(self.app_id)
+        plan = crashresume.new_plan(kind, entries, prev, time.time(), left)
+        try:
+            self.state.set_interruption(self.app_id, plan)
+        except OSError as exc:
+            log.error("the interruption's plan was not written (%s)", exc)
+
+    def _note_run(self) -> None:
+        """This run on record as the last one, once the last one was judged."""
+        if self.state is None:
+            return
+        now = time.time()
+        self._run_recorded = True
+        try:
+            self.state.set_service_run(
+                self.app_id,
+                boot=self._boot,
+                started=now,
+                stopped=0,
+                keeper=keeper_mod.client_identity(self.ptys.keeper),
+            )
+            stamps = self.state.get_auto_resumed()
+            self.state.set_auto_resumed(crashresume.clean_auto_resumed(stamps, now))
+        except OSError as exc:
+            log.error("this run was not recorded (%s)", exc)
+
+    def record_stopping(self) -> None:
+        """The stop sequence has begun: what tells a machine that was shut down
+        from one that crashed. A run that could not read its keeper wrote no
+        record, and leaves the one before it as it is."""
+        self._update_run(stopped=time.time())
+
+    def _on_new_keeper(self, client) -> None:
+        self._update_run(keeper=keeper_mod.client_identity(client))
+
+    def _update_run(self, **fields) -> None:
+        if self.state is None or not self._run_recorded:
+            return
+        try:
+            self.state.set_service_run(self.app_id, **fields)
+        except OSError as exc:
+            log.error("this run's record was not updated (%s)", exc)
+
+    def start_resume(self) -> None:
+        """The service is up: what `adopt_ptys` found an interruption to have
+        taken is taken up. For now it is logged and dropped."""
+        plan = self.state.get_interruption(self.app_id) if self.state is not None else None
+        if plan is None:
+            return
+        log.warning(
+            "interruption (%s): %d session(s) recorded, nothing resumes them yet",
+            plan["kind"], len(plan["entries"]),
+        )
+        try:
+            self.state.set_interruption(self.app_id, None)
+        except OSError as exc:
+            log.error("the interruption's plan was not removed (%s)", exc)
+
     def adopt_ptys(self) -> list[int]:
         """At start, before the store: every pty the keeper lists whose row
         the state kept for this app id is adopted (`PtyServer.adopt`, at the
         grid the keeper read off the master), an agent's with a
         `SessionRecord` over it (`adopt_session`); a row the keeper has no
         pty for is dropped (the pty died with a service that had no keeper,
-        or the keeper was restarted and lost it); a pty the keeper holds
+        or the keeper was restarted and lost it), once an interruption that
+        took it has kept its session (`_note_interruption`); a pty the keeper holds
         with no row is adopted as an anonymous shell (kind ``shell``, its
         cwd read off ``/proc``, no session: PR-3.6's ruling, the review of
         PR 629's Q3) and never signalled for the absence of a row. Then
@@ -686,9 +786,11 @@ class ServiceCore:
                     self.adopt_session(pty)
                 except Exception:
                     log.exception("pty %d: no session could be built over the adopted pty", pty_id)
-        for pty_id in rows:
-            if pty_id not in seen and self.state is not None:
-                self.state.remove_pty(self.app_id, pty_id)
+        lost = {pty_id: row for pty_id, row in rows.items() if pty_id not in seen}
+        self._note_interruption(lost)  # on the disk before the rows go
+        for pty_id in lost:
+            self.state.remove_pty(self.app_id, pty_id)
+        self._note_run()
         if rows and not seen:
             log.info("no pty of the %d in the table survived; the rows are dropped", len(rows))
         for pty_id in adopted:
@@ -820,6 +922,7 @@ class ServiceCore:
             running = bool(record.session.has_running_command())
             # By its name: the foreground may be a startup file's program.
             record.cli_ever_ran = record.session.agent_is_running()
+            self.ptys.set_cli(pty, running and record.cli_ever_ran)
         except Exception:
             log.exception("session %s: the adopted pty's foreground could not be read", record.handle)
         if running:
@@ -1678,6 +1781,7 @@ class ServiceCore:
                 progress=session.progress_env,
                 # Minted with the command, before there was a pty.
                 minted=session.minted_id if session.session_id is None else None,
+                fork=session.fork,  # under its origin's id
                 worktree=session.worktree_launch,
             )
         except ptyserver.SpawnError as exc:
@@ -5229,6 +5333,9 @@ class ServiceCore:
             self._reach_expected(record)
         elif (running or ran_before) and not record.cli_ever_ran:
             record.spawned_at = time.monotonic()
+        # Before the return below: the CLI can come up with no change of
+        # *running*, after a startup file's program.
+        self.ptys.set_cli(self.ptys.ptys[pty_id], running and record.cli_ever_ran)
         if ran_before == running:
             return
         if not running:

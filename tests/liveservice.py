@@ -79,6 +79,8 @@ class LiveService:
         (self.config / "collins" / "state.json").write_text(
             '{"settings": {"welcome_seen": true, "title_model": "none"}}'
         )
+        # Where each start appends the service's log, for a test that reads it.
+        self.log: Path | None = None
         self.proc: subprocess.Popen | None = None
         self.keeper_proc: subprocess.Popen | None = None
 
@@ -110,14 +112,15 @@ class LiveService:
                 if time.monotonic() >= deadline or self.keeper_proc.poll() is not None:
                     raise RuntimeError("collins-keeper did not come up")
                 time.sleep(0.05)
-        self.proc = subprocess.Popen(
-            [sys.executable, "-m", "collins.service.main", "--app-id", self.app_id],
-            env=self.env,
-            cwd=REPO,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        with open(self.log or os.devnull, "a") as log:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-m", "collins.service.main", "--app-id", self.app_id],
+                env=self.env,
+                cwd=REPO,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+            )
         path = self.socket
         proof = api_server.proof_path(self.app_id)
         deadline = time.monotonic() + wait_s

@@ -1,0 +1,374 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+"""An interruption as the service finds it (`ServiceCore.adopt_ptys`, spec
+~/specs/collins/resume-after-crash.md §3.3 to §3.5): the plan written before
+the rows go, this run put on record after them, and neither where the keeper
+could not be read. The classifier itself is `tests/test_crashresume.py`'s."""
+
+import json
+import shutil
+import signal
+import time
+
+import pytest
+from test_keeper import ENV, KeeperProcess, kill_child, make_server, pump
+from test_keeper import Recorder as Rows
+
+from collins import crashresume
+from collins.service import keeper
+from collins.service.core import ServiceCore
+
+APP, OTHER = "com.example.Here", "com.example.Elsewhere"
+BOOT, LAST_BOOT = "boot-now", "boot-before"
+STATE_WRITES = ("set_interruption", "remove_pty", "set_service_run", "set_auto_resumed", "set_pty")
+
+
+def sid(n: int) -> str:
+    return f"{n:08x}-4b5a-4978-8796-a5b4c3d2e1f0"
+
+
+class FakeKeeper:
+    """A connected keeper that holds *entries*; None: its list can't be read."""
+
+    connected = True
+    pid = None
+    socket_path = "/nonexistent"
+
+    def __init__(self, entries=()):
+        self.entries = entries
+
+    def list(self, with_fds=True):
+        if self.entries is None:
+            raise keeper.KeeperError(74, "the keeper's list and its fds differ")
+        return list(self.entries)
+
+    def close(self):
+        pass
+
+
+def agent(session, **more):
+    grid = {"cols": 80, "rows": 24}
+    return {"kind": "agent", "cwd": "/home/user/alpha", **grid, "session": session, "cli": True, **more}
+
+
+@pytest.fixture
+def last(app_state, projects_dir, tmp_path):
+    """What the last service left: its run, and its rows. `last.start(...)` is
+    the next one, its state's writes in `last.wrote`."""
+
+    class Last:
+        state = app_state.AppState()
+        ids = projects_dir[1]
+        root = projects_dir[0]
+        wrote: list[tuple] = []
+
+        def left(self, *rows, boot=LAST_BOOT, stopped=0.0, app=APP):
+            for number, row in enumerate(rows, 1):
+                self.state.set_pty(app, number, row)
+            self.state.set_service_run(app, boot=boot, started=1000.0, stopped=stopped, keeper=[42, 7])
+
+        def start(self, boot=BOOT, word=crashresume.KEEPER_STARTED_CLEAN, client=None):
+            self.state = app_state.AppState()
+            self.wrote = []
+            for name in STATE_WRITES:
+                real = getattr(self.state, name)
+
+                def spy(*args, _name=name, _real=real, **fields):
+                    self.wrote.append((_name, *args))
+                    return _real(*args, **fields)
+
+                setattr(self.state, name, spy)
+            core = ServiceCore(state=self.state, state_dir=tmp_path / "pty", app_id=APP)
+            core.attach_keeper(client if client is not None else FakeKeeper())
+            core.set_start_facts(boot, word)
+            assert core.adopt_ptys() == []
+            return core
+
+        def plan(self):
+            """As the next process would read it."""
+            return app_state.AppState().get_interruption(APP)
+
+    return Last()
+
+
+def test_the_plan_is_on_the_disk_before_the_rows_go(last):
+    one, two = last.ids["alpha1"], last.ids["beta1"]
+    shell = {"kind": "shell", "cwd": "/tmp", "cols": 80, "rows": 24, "history": one}
+    last.left(agent(one), shell, agent(two), agent(sid(9)))
+    last.state.set_pty(OTHER, 1, agent(sid(8)))
+    core = last.start()
+    # Each once, in this order, with no row gone before the plan was written.
+    assert [name for name, *_ in last.wrote] == [
+        "set_interruption", *["remove_pty", "set_pty"] * 4, "set_service_run", "set_auto_resumed",
+    ]
+    plan = last.plan()
+    assert (plan["kind"], plan["last_up"], plan["down"], plan["told"]) == ("crash", 1000.0, 0, False)
+    sizes = [p.stat().st_size for p in (
+        last.root / "-home-user-alpha" / f"{one}.jsonl",
+        last.root / "-home-user-beta" / f"{two}.jsonl",  # not where its cwd says: found all the same
+    )]
+    assert all(sizes) and plan["entries"] == [
+        {"session": one, "state": "pending", "size": sizes[0]},
+        {"session": two, "state": "pending", "size": sizes[1]},
+        {"session": sid(9), "state": "pending"},
+    ]
+    assert last.state.get_ptys(APP) == {} and set(last.state.get_ptys(OTHER)) == {1}
+    run = last.state.get_service_run(APP)
+    assert (run["boot"], run["stopped"], run["keeper"]) == (BOOT, 0, None)
+    assert run["started"] >= plan["found"] > 1000.0
+    core.shutdown()
+
+
+def test_a_machine_that_was_shut_down_is_a_reboot_and_brings_what_the_stop_ended(last):
+    last.state.set_resume_on_start([sid(2), sid(1)])
+    last.left(agent(sid(1)), stopped=2000.0)
+    core = last.start()
+    plan = last.plan()
+    assert plan["kind"] == "reboot" and plan["down"] == 2000.0
+    assert [e["session"] for e in plan["entries"]] == [sid(1), sid(2)]
+    assert last.state.get_resume_on_start() == [sid(2), sid(1)]  # left for the clients
+    core.shutdown()
+
+
+def test_what_a_stop_with_no_keeper_ended_comes_back_after_a_reboot_alone(last):
+    last.state.set_resume_on_start([sid(2)])
+    last.left(stopped=2000.0)
+    assert last.start(boot=LAST_BOOT, word=crashresume.KEEPER_NONE) and last.plan() is None
+    last.left(stopped=2000.0)
+    assert last.start(boot=LAST_BOOT, word=crashresume.KEEPER_REPLACED) and last.plan() is None
+    last.left(stopped=2000.0)
+    assert last.start() and [e["session"] for e in last.plan()["entries"]] == [sid(2)]
+
+
+@pytest.mark.parametrize("boot, word", [
+    (LAST_BOOT, crashresume.KEEPER_SAME), (LAST_BOOT, crashresume.KEEPER_STARTED_CLEAN), ("", "replaced"),
+])
+def test_no_interruption_drops_the_rows_and_writes_no_plan(last, boot, word):
+    last.left(agent(sid(1)))
+    core = last.start(boot=boot, word=word)
+    assert "set_interruption" not in [name for name, *_ in last.wrote]
+    assert last.plan() is None and last.state.get_ptys(APP) == {}
+    assert last.state.get_service_run(APP)["boot"] == boot
+    core.shutdown()
+
+
+def test_an_interruption_that_took_nothing_to_resume_writes_no_plan(last):
+    last.left({"kind": "shell", "cwd": "/tmp"}, agent(sid(1), cli=False), agent(sid(2), fork=True))
+    last.start()
+    assert last.plan() is None and last.state.get_ptys(APP) == {}
+
+
+@pytest.mark.parametrize("how", ["its list", "its protocol"])
+def test_a_keeper_that_cannot_be_read_leaves_everything_as_it_was(last, app_state, tmp_path, how):
+    """Its sessions live: no plan, no row gone, and the record stays the last
+    readable start's, which the next one is judged by; the stop included."""
+    last.left(agent(sid(1)), stopped=2000.0)
+    before = json.loads(app_state._STATE_FILE.read_text())
+    state = app_state.AppState()
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty", app_id=APP)
+    if how == "its list":
+        core.attach_keeper(FakeKeeper(None))
+    else:
+        core.mark_keeper_unread("it speaks another protocol")
+    core.set_start_facts(BOOT, crashresume.KEEPER_NONE)
+    assert core.adopt_ptys() == [] and core.keeper_unread
+    core.record_stopping()
+    core._on_new_keeper(FakeKeeper())
+    core.start_resume()
+    after = json.loads(app_state._STATE_FILE.read_text())
+    assert after == before and after["ptys"][APP]
+    core.shutdown()
+
+
+def test_what_the_last_start_left_unfinished_goes_on(last):
+    entries = [{"session": sid(1), "state": "resumed"}, {"session": sid(2), "state": "pending", "size": 5}]
+    run = {"boot": "b", "started": 1, "stopped": 0, "keeper": None}
+    left = crashresume.new_plan("reboot", entries, run, 900.0)
+    last.state.set_interruption(APP, left)
+    last.left()
+    last.start()
+    assert last.plan() == left  # nothing new: taken up where it was
+    last.left(agent(sid(3)))
+    last.start()
+    plan = last.plan()
+    assert plan["kind"] == "crash" and [e["session"] for e in plan["entries"]] == [sid(3), sid(2)]
+
+
+def test_stamps_older_than_the_guards_window_go_at_a_start(last):
+    now = time.time()
+    last.state.set_auto_resumed({sid(1): now - crashresume.LOOP_WINDOW_S - 5, sid(2): now - 60})
+    last.left()
+    last.start()
+    assert set(last.state.get_auto_resumed()) == {sid(2)}
+
+
+def test_a_state_that_cannot_be_written_does_not_stop_the_start(last, monkeypatch, caplog):
+    last.left()
+
+    def full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(last.state.__class__, "save", full)
+    core = last.start()
+    core.record_stopping()
+    assert "disk full" in caplog.text
+    monkeypatch.undo()
+
+
+def test_nothing_resumes_a_plan_yet_and_it_is_not_left_behind(last, caplog):
+    last.left(agent(sid(1)), agent(sid(2)), stopped=2000.0)
+    core = last.start()
+    core.start_resume()
+    assert "interruption (reboot): 2 session(s) recorded, nothing resumes them yet" in caplog.text
+    assert last.plan() is None
+    caplog.clear()
+    core.start_resume()
+    assert caplog.text == ""
+
+
+def test_a_core_with_no_state_records_nothing(tmp_path):
+    core = ServiceCore(state_dir=tmp_path / "pty", get_setting=lambda key: True, app_id=APP)
+    core.set_start_facts(BOOT, crashresume.KEEPER_NONE)
+    assert core.adopt_ptys() == []
+    core.record_stopping()
+    core.start_resume()
+
+
+# -- with a keeper of its own -----------------------------------------------------------
+
+
+@pytest.fixture
+def runtime(short_runtime):
+    return str(short_runtime)
+
+
+def test_the_run_names_its_keeper_and_when_its_stop_began(last, runtime):
+    proc = KeeperProcess(runtime)
+    try:
+        last.left(boot=BOOT)
+        client = proc.client()
+        core = last.start(client=client, word=crashresume.KEEPER_SAME)
+        mine = [proc.pid, keeper.pid_start(proc.pid)]
+        assert last.state.get_service_run(APP)["keeper"] == mine
+        core.record_stopping()
+        run = last.state.get_service_run(APP)
+        assert run["stopped"] >= run["started"] > 1000.0 and run["keeper"] == mine
+    finally:
+        proc.close()
+
+
+def test_a_keeper_that_takes_a_lost_ones_place_is_told_of(runtime, tmp_path):
+    first, second, told = KeeperProcess(runtime), [], []
+
+    def restart():
+        second.append(KeeperProcess(runtime))
+        return second[0].client()
+
+    server = make_server(tmp_path, first.client(), Rows(), keeper_restart=restart, on_keeper=told.append)
+    try:
+        server.spawn("shell", ["cat"], "/tmp", ENV, 80, 24)
+        first.stop(signal.SIGKILL)
+        pump(lambda: bool(told), timeout=8, what="the replacement keeper")
+        assert told == [server.keeper] and told[0].pid == second[0].pid
+        assert keeper.client_identity(told[0]) == [second[0].pid, keeper.pid_start(second[0].pid)]
+    finally:
+        server.shutdown()
+        pump(lambda: not server.ptys, timeout=8, what="the ptys to end")
+        for proc in (first, *second):
+            proc.close()
+
+
+# -- a real service -------------------------------------------------------------------------
+
+
+def test_a_service_tells_a_restart_from_a_reboot_a_crash_and_a_kill(tmp_path):
+    """The whole of a start, in processes of their own: the session of a
+    service that was restarted is adopted; those of one that went down with its
+    keeper are found, by the boot and by what the last run said of itself."""
+    from liveservice import LiveService
+
+    from collins.api.client import SocketLink
+
+    live = LiveService(tmp_path, app_id="com.example.Interrupted", keeper=True)
+    live.log = tmp_path / "service.log"
+    live.env.update(SHELL="/bin/sh", COLLINS_BOOT_ID="boot-1", COLLINS_LOG="WARNING")
+    tools, cwd = tmp_path / "bin", tmp_path / "work"
+    tools.mkdir()
+    cwd.mkdir()
+    (tools / "claude").write_text(
+        '#!/bin/sh\n[ "$1" = agents ] && { echo "[]"; exit 0; }\n'
+        '[ "$1" = --help ] && { echo "  --session-id <uuid>"; exit 0; }\nsleep 300\n'
+    )
+    (tools / "claude").chmod(0o755)
+    live.env["PATH"] = f"{tools}:{live.env['PATH']}"
+    children = []
+
+    def session() -> dict:
+        """A new session on the service, its row once its CLI is up."""
+        link = SocketLink(live.socket, app_id=live.app_id, device="a")
+        link.connect()
+        try:
+            client = link.pty_client(lambda *a: None, lambda e: None)
+            spawn = {"t": "spawn", "kind": "agent", "cwd": str(cwd), "cols": 80, "rows": 24}
+            pty = client.request(spawn)["pty"]
+            children.append(rows()[str(pty)]["pid"])
+            pump(lambda: rows()[str(pty)].get("cli"), timeout=15, what="the CLI on record")
+            return rows()[str(pty)]
+        finally:
+            link.shutdown()
+
+    def rows() -> dict:
+        return live.state().get("ptys", {}).get(live.app_id, {})
+
+    def run() -> dict:
+        return live.state()["service_runs"][live.app_id]
+
+    def down(sig: int, boot: str) -> None:
+        """The service and its keeper gone, the machine up again as *boot*."""
+        if sig == signal.SIGTERM:
+            live.stop()
+            assert run()["stopped"] > 0 and rows()
+            live.stop_keeper()
+        else:
+            live.keeper_proc.kill()
+            live.proc.kill()
+            live.proc.wait(10)
+        live.keeper_proc.wait(10)
+        live.proc = None
+        live.env["COLLINS_BOOT_ID"] = boot
+
+    def said() -> list[str]:
+        lines = [line for line in live.log.read_text().splitlines() if "interruption (" in line]
+        live.log.write_text("")
+        return [line[line.index("interruption (") :] for line in lines]
+
+    try:
+        live.start()
+        row = session()
+        assert row["minted"] and "fork" not in row
+        assert run()["boot"] == "boot-1" and run()["stopped"] == 0
+        assert run()["keeper"] == [live.keeper_proc.pid, keeper.pid_start(live.keeper_proc.pid)]
+        assert live.stop() == 0  # an ordinary restart: the keeper has it
+        live.proc = None
+        live.start()
+        assert [r["pid"] for r in rows().values()] == children and run()["stopped"] == 0
+        assert said() == []
+
+        down(signal.SIGTERM, "boot-2")
+        live.start()
+        assert said() == ["interruption (reboot): 1 session(s) recorded, nothing resumes them yet"]
+        assert rows() == {} and live.state()["interruptions"] == {}
+
+        session()
+        down(signal.SIGKILL, "boot-3")
+        live.start()
+        assert said() == ["interruption (crash): 1 session(s) recorded, nothing resumes them yet"]
+
+        session()
+        down(signal.SIGKILL, "boot-3")
+        live.start()
+        assert said() == ["interruption (killed): 1 session(s) recorded, nothing resumes them yet"]
+    finally:
+        live.close()
+        for child in children:
+            kill_child(child)
+        shutil.rmtree(live.runtime, ignore_errors=True)

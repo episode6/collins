@@ -14,8 +14,15 @@
 # never signals the ptys' children or the CLI's background daemon, so /bg
 # agents outlive a service restart or a package upgrade.
 
+# After=collins-keeper.service is for the shutdown: systemd stops the two in
+# the reverse order, so this service has recorded that it was stopped, and
+# which sessions run, before the keeper is told to end them. Side by side,
+# the service would see its sessions exit and forget them. It starts nothing:
+# the service itself starts the keeper.
+
 [Unit]
 Description=Collins session service
+After=collins-keeper.service
 
 [Service]
 Type=notify
