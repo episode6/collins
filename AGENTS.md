@@ -125,8 +125,10 @@ the transcript had at the start that found it), under the setting
 `resume_interrupted_sessions` (`off`, `reopen`, `continue`; the last resumes as
 `reopen` does). **No session is started before its stamp is on the disk**
 (`auto_resumed`): one resumed by itself less than three hours ago stays stopped.
-A client that opens the session first keeps it, a stop leaves the plan
-to the next start, and a keeper that can't be read leaves it waiting with the rows.
+**It asks for no session that has a live pty**, whatever runs in it: a client that
+opened the session first keeps it. A stop leaves the plan
+to the next start, a keeper that can't be read leaves it waiting with the rows, and
+one over an hour old when it is taken up starts nothing.
 Those records, and a row that
 comes, goes or changes its session or its `cli`, are the only durable saves
 (`AppState.save(durable=True)`, an fsync; the lost rows go in one ordinary save,

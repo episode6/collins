@@ -1801,19 +1801,26 @@ The `Session` is the service's (spec §3.19). The pieces:
   step of a start; `stop_resume`, called right after `record_stopping`, since a
   stop with no keeper runs the loop on for up to `STOP_BOUND_S`, and again in
   `_stop_services`). It works through the plan once: the store's first scan
-  (`_first_scan`, not the first `refreshed`: a title that lands redraws the rows
-  before it), 5 s, then what needs no launch all at once (the guard, `unbound`
-  with no transcript, archived, gone, the setting, no CLI, over 20), then the
+  (`SessionStore.scanned`, not the first `refreshed`: a title that lands redraws
+  the rows before it), 5 s, then what needs no launch all at once (a plan over
+  `PLAN_STALE_S` old, the setting, and only then the guard, `unbound`
+  with no transcript, archived with its project or alone, gone, no CLI, over 20 of
+  one plan, what an earlier start got to included), then the
   transcripts on a thread for the order, then a launch at a time. **The next
   launch waits for this one's `cli_ever_ran`**, for 30 s at most, and never comes
   less than 3 s after it. What to keep when changing it:
   - The stamp (`auto_resumed`) is saved durably **before** `ask`, and one whose
     save raises is taken back and the session not started (`failed: unsaved`).
+    So is that of a launch that started nothing (refused, running, gone): a stamp
+    says that Collins started it.
+  - **It asks for no session with a live record**, whatever runs there: the entry
+    is `running`, with no stamp. `_spawn_agent` closes a pty with no CLI in front
+    as the shell an agent left, and a window's launch still on its way is one too.
     Every other save may fail: the plan in memory is the one that counts.
-  - **It holds no `SessionRecord`.** A window that starts at the same time spawns
+  - **It holds no `SessionRecord`.** A window that comes second spawns
     the same session: refused if ours is up (it attaches), else our pty is closed
     for its own. So each look finds the live record by the session's id, the
-    newest pty, no fork.
+    newest pty, no fork, and a `no-box` for a pty that was replaced is dropped.
   - A sandboxed one goes through `SessionStarter.require_box`, as the phone's does,
     and does not count as up before its box is there.
   - Beside an unread keeper it is not started at all: the sessions may run in it.

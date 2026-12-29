@@ -14,12 +14,18 @@ clients doing the same. So:
 - A session it resumed less than three hours ago is left stopped (`crashresume.
   guard`), and **no session is started before its stamp is on the disk**: a machine
   that the resumed agents take down again finds it.
+  One that was not started after all has it taken back: a stamp says that Collins
+  started the session by itself.
 - One launch at a time, `STAGGER_S` apart at the least, `RESUME_MAX` at most.
 - The setting is read again before each one: `off` stops the rest.
-- A client may get there first. Then the service's rule decides, as between two
-  clients: the resumer is refused and says so in the plan, or the pty is replaced
-  by the client's. So no `SessionRecord` is held: each look finds the session's
-  live one again by its id.
+- A plan left for over an hour starts nothing: the person may have used and ended
+  its sessions since.
+- **A session with a live pty is not asked for**, whatever runs in it. The service
+  takes a pty with no CLI in front for a shell an agent left and closes it for the
+  next `spawn`, and a window's launch still on its way looks the same.
+- A client may come second, and then it replaces our pty if the CLI is not up yet.
+  So no `SessionRecord` is held: each look finds the session's live one again by
+  its id.
 
 The plan stays in the state, saved after every step, until its last entry is
 settled. A service that stops or dies meanwhile leaves it to the next one, which
@@ -48,7 +54,7 @@ SETTLE_S = 5.0  # from the store's first scan to the first look at the plan
 FACTS_WAIT_S = 60.0  # how long the launches wait for the transcripts to be read
 LAUNCH_WAIT_S = 30.0  # how long the next launch waits for this one's CLI
 STAGGER_S = 3.0  # from one launch to the next, at the least
-RESUME_MAX = 20  # sessions of one plan
+RESUME_MAX = 20  # sessions of one plan, whichever start began it
 POLL_MS = 200
 
 
@@ -113,7 +119,7 @@ class Resumer:
         self._plan = plan
         log.warning("interruption (%s): %d session(s) to look at", plan["kind"], len(plan["entries"]))
         store = self._core.store
-        if store._first_scan:
+        if not store.scanned:
             # Without it no session is known, and each would read as gone.
             self._handler = store.connect("refreshed", self._on_refreshed)
         else:
@@ -132,7 +138,7 @@ class Resumer:
         return self._over
 
     def _on_refreshed(self, *_args) -> None:
-        if self._over or self._core.store._first_scan:
+        if self._over or not self._core.store.scanned:
             return  # rows drawn again before the scan is in
         self._forget_store()
         self._after(self._settle_ms, self._settle)
@@ -216,6 +222,19 @@ class Resumer:
     def _settle(self) -> None:
         """The entries that nothing is started for, all at once; then the
         transcripts of the others are read."""
+        if self._clock() - self._plan["found"] > crashresume.PLAN_STALE_S:
+            self._leave(self._pending(), "stale")
+        elif self._setting() == crashresume.OFF:
+            self._leave(self._pending(), "off")  # before the guard: nothing is held back
+        else:
+            self._sort_out()
+        self._save()
+        if self._pending():
+            self._read_transcripts()
+        else:
+            self._finish()
+
+    def _sort_out(self) -> None:
         core, plan = self._core, self._plan
         stamps = core.state.get_auto_resumed()
         plan["entries"] = crashresume.guard(plan["entries"], stamps, self._clock())
@@ -231,36 +250,39 @@ class Resumer:
                 self._set(entry, FAILED, "refused")
         plan["entries"] = [entry for entry in plan["entries"] if entry not in never_sent]
         pending = self._pending()
-        if self._setting() == crashresume.OFF:
-            self._leave(pending)
-        elif pending and not core.cli_found():
+        if pending and not core.cli_found():
             for entry in pending:
                 self._set(entry, FAILED, "no-cli")
-        else:
-            for entry in pending[RESUME_MAX:]:
-                self._set(entry, SKIPPED, "cap")
-        self._save()
-        if self._pending():
-            self._read_transcripts()
-        else:
-            self._finish()
+            return
+        # What an earlier start got to of this plan counts.
+        had = sum(self._was_started(e) or e["state"] == RUNNING for e in plan["entries"])
+        self._leave(pending[max(0, RESUME_MAX - had):], "cap")
+
+    @staticmethod
+    def _was_started(entry: dict) -> bool:
+        """Whether the resumer started it, whatever came of it."""
+        return entry["state"] == RESUMED or entry.get("why") in ("exited", "no-box")
 
     def _gone(self, entry: dict) -> bool:
         session = self._core.store.get_session(entry["session"])
         return session is None or not session.has_transcript
 
     def _put_away(self, entry: dict) -> bool:
-        """Whether the session is none to resume any more: archived, or with no
-        transcript."""
-        if self._core.state.is_archived(entry["session"]):
+        """Whether the session is none to resume any more: archived, itself or
+        with its project, or with no transcript."""
+        state = self._core.state
+        session = self._core.store.get_session(entry["session"])
+        if state.is_archived(entry["session"]) or (
+            session is not None and state.is_project_archived(session.project_name)
+        ):
             self._set(entry, SKIPPED, "archived")
         elif self._gone(entry):
             self._set(entry, SKIPPED, "gone")
         return entry["state"] != PENDING
 
-    def _leave(self, entries: list[dict]) -> None:
+    def _leave(self, entries: list[dict], why: str) -> None:
         for entry in entries:
-            self._set(entry, SKIPPED, "off")
+            self._set(entry, SKIPPED, why)
 
     # -- the order --------------------------------------------------------------------
 
@@ -329,18 +351,21 @@ class Resumer:
         done."""
         while pending := self._pending():
             if self._setting() == crashresume.OFF:
-                self._leave(pending)
+                self._leave(pending, "off")
                 break
             entry = pending[0]
+            stamps = self._core.state.get_auto_resumed()
             asked = False
             try:
-                if not self._put_away(entry) and self._stamp(entry):
+                if not (self._put_away(entry) or self._taken(entry)) and self._stamp(entry, stamps):
                     asked = True
                     self._launch(entry)
             except Exception:
                 log.exception("session %s could not be resumed", entry["session"])
                 if entry["state"] == PENDING:
                     self._set(entry, FAILED, "refused")
+            if asked and not self._was_started(entry):
+                self._unstamp(entry, stamps)
             self._save()
             if asked:
                 self._watch(entry)
@@ -348,23 +373,35 @@ class Resumer:
         self._save()
         self._finish()
 
-    def _stamp(self, entry: dict) -> bool:
+    def _taken(self, entry: dict) -> bool:
+        """Whether somebody has the session already: a window's launch on its
+        way, a CLI that runs, or the shell of one they quit since. The look and
+        the `ask` after it are one turn of the main loop."""
+        if self._live(entry["session"]) is None:
+            return False
+        self._set(entry, RUNNING)
+        return True
+
+    def _stamp(self, entry: dict, before: dict[str, float]) -> bool:
         """The loop guard's stamp, on the disk before anything is started: it is
         all there is between a crash and a loop of them. With none written the
-        session stays stopped."""
-        state = self._core.state
-        before = state.get_auto_resumed()
+        session stays stopped. *before* is the stamps without it."""
         try:
-            state.set_auto_resumed({**before, entry["session"]: self._clock()})
+            self._core.state.set_auto_resumed({**before, entry["session"]: self._clock()})
             return True
         except OSError as exc:
             log.error("session %s is not resumed: its stamp was not saved (%s)", entry["session"], exc)
             self._set(entry, FAILED, "unsaved")
-        try:
-            state.set_auto_resumed(before)  # it was not resumed
-        except OSError:
-            pass  # not in memory any more, which the next save writes
+        self._unstamp(entry, before)
         return False
+
+    def _unstamp(self, entry: dict, before: dict[str, float]) -> None:
+        """It was not started, so the next interruption does not hold it. When
+        that can't be written the stamp is on the disk until the next save."""
+        try:
+            self._core.state.set_auto_resumed(before)
+        except OSError as exc:
+            log.error("session %s: its stamp was not taken back (%s)", entry["session"], exc)
 
     def _launch(self, entry: dict) -> None:
         core, session_id = self._core, entry["session"]
@@ -378,15 +415,19 @@ class Resumer:
             log.info("session %s: resumed on pty %s", session_id, reply.get("pty"))
             if request.get("sandbox"):
                 record = core.sessions.get(reply.get("pty"))
-                core._session_starter().require_box(record, lambda: self._no_box(entry))
+                core._session_starter().require_box(record, lambda: self._no_box(entry, record))
         elif reply.get("msgid") == ALREADY_RUNNING_MSGID:
             self._set(entry, RUNNING)
         else:
             log.warning("session %s was not resumed: %s", session_id, reply.get("msgid"))
             self._set(entry, FAILED, "refused")
 
-    def _no_box(self, entry: dict) -> None:
-        """No sandbox could be made for it, and it was ended (`require_box`)."""
+    def _no_box(self, entry: dict, record) -> None:
+        """No sandbox could be made for it, and the pty of *record* was ended
+        (`require_box`), perhaps long after its launch. Nothing of the session's
+        when a client has replaced that pty since."""
+        if self._live(entry["session"]) not in (None, record):
+            return
         log.warning("session %s: no sandbox could be made, so it was ended", entry["session"])
         if not self._over:
             self._set(entry, FAILED, "no-box")

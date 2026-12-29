@@ -93,7 +93,7 @@ LOOP_WINDOW_S = 3 * 3600
 # How many sessions a plan holds, and how many stamps the loop guard keeps.
 PLAN_MAX = 64
 AUTO_RESUMED_MAX = 256
-# How old a plan left unfinished may be for its messages to be sent.
+# How old a plan left unfinished may be for anything of it to be started or sent.
 PLAN_STALE_S = 3600
 
 # A plan's entries: their states, and why one is in the two that say so.
@@ -105,7 +105,7 @@ SKIPPED = "skipped"
 FAILED = "failed"
 STATES = (PENDING, RESUMED, RUNNING, HELD, SKIPPED, FAILED)
 WHYS: Mapping[str, tuple[str, ...]] = {
-    SKIPPED: ("off", "archived", "gone", "agent", "cap"),
+    SKIPPED: ("off", "archived", "gone", "agent", "cap", "stale"),
     # "unsaved": its loop guard stamp could not be written, so it was not started.
     FAILED: ("refused", "no-cli", "no-box", "exited", "unsaved"),
 }

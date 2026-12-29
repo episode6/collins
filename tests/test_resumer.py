@@ -35,7 +35,7 @@ class Store:
     """The store as far as a resume asks."""
 
     def __init__(self) -> None:
-        self._first_scan = False
+        self.scanned = True
         self.known: dict[str, SimpleNamespace] = {}
         self.handlers: dict[int, object] = {}
         self._ids = 0
@@ -142,7 +142,10 @@ def rig(app_state, tmp_path, caplog):
     def know(n, **more):
         path = tmp_path / f"{sid(n)}.jsonl"
         path.write_text("{}\n")
-        here = {"resume_at": str(tmp_path), "jsonl_path": path, "provider": "claude", "has_transcript": True}
+        here = {
+            "resume_at": str(tmp_path), "jsonl_path": path, "provider": "claude", "has_transcript": True,
+            "project_name": "alpha",
+        }
         core.store.known[sid(n)] = SimpleNamespace(**{**here, **more})
         return path
 
@@ -214,14 +217,14 @@ def test_with_no_plan_nothing_is_done(rig):
 
 
 def test_nothing_is_looked_at_before_the_store_has_scanned(rig):
-    rig.store._first_scan = True
+    rig.store.scanned = False
     rig.plan(1)
     rig.start()
     rig.clock.advance(60_000)
     rig.store.refreshed()  # rows drawn from no scan: a generated title landed
     rig.clock.advance(60_000)
     assert rig.core.asked == [] and rig.left()["entries"][0]["state"] == "pending"
-    rig.store._first_scan = False
+    rig.store.scanned = True
     rig.store.refreshed()
     assert rig.store.handlers == {}
     rig.clock.advance(SETTLE - 1)
@@ -259,6 +262,19 @@ def test_what_is_settled_with_nothing_started(rig):
     assert rig.state.get_auto_resumed()[sid(1)] == NOW - 600
 
 
+def test_a_session_put_away_with_its_project(rig):
+    """Before the launches, and while they go on."""
+    for n, name in ((1, "beta"), (3, "gamma")):
+        rig.know(n, project_name=name)
+    rig.state.set_project_archived("beta", True)
+    rig.plan(1, 2, 3)
+    rig.start()
+    rig.clock.advance(SETTLE + 1000)
+    rig.state.set_project_archived("gamma", True)
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "skipped (archived)", 2: "resumed", 3: "skipped (archived)"}
+
+
 def test_a_plan_of_nothing_but_a_session_never_spoken_to_goes(rig):
     rig.store.known.clear()
     rig.run({"session": sid(1), "state": "pending", "unbound": True})
@@ -266,11 +282,12 @@ def test_a_plan_of_nothing_but_a_session_never_spoken_to_goes(rig):
 
 
 def test_off_starts_nothing(rig):
+    """And holds nothing: 1 would be, were there anything to start."""
     rig.state.set_setting(crashresume.SETTING, "off")
     rig.state.set_auto_resumed({sid(1): NOW - 600})
     rig.core.cli = ""
     rig.run(1, 2, 3)
-    assert rig.outcomes() == {1: "held", 2: "skipped (off)", 3: "skipped (off)"}
+    assert rig.outcomes() == {n: "skipped (off)" for n in (1, 2, 3)}
     assert rig.core.asked == [] and rig.left() is None
 
 
@@ -293,6 +310,28 @@ def test_no_more_than_so_many(rig):
     said = rig.outcomes()
     assert list(said.values()).count("resumed") == RESUME_MAX == len(rig.core.asked)
     assert [n for n, word in said.items() if word == "skipped (cap)"] == [22, 23, 24]
+
+
+def test_the_most_is_the_plans_and_not_each_starts(rig):
+    """What an earlier start got to counts: started, whatever came of it, or
+    with somebody else. What it could not start does not."""
+    did = [
+        {"session": sid(30), "state": "resumed"},
+        {"session": sid(31), "state": "running"},
+        {"session": sid(32), "state": "failed", "why": "exited"},
+        {"session": sid(33), "state": "failed", "why": "no-box"},
+        {"session": sid(34), "state": "failed", "why": "refused"},
+        {"session": sid(35), "state": "skipped", "why": "gone"},
+        {"session": sid(36), "state": "held"},
+    ]
+    rig.run(*did, *range(1, RESUME_MAX + 1))
+    assert len(rig.core.asked) == RESUME_MAX - 4
+    assert [n for n, word in rig.outcomes().items() if word == "skipped (cap)"] == [17, 18, 19, 20]
+
+
+def test_a_plan_that_had_its_most_starts_no_more(rig):
+    rig.run(*({"session": sid(n), "state": "resumed"} for n in range(1, RESUME_MAX + 3)), 30)
+    assert rig.core.asked == [] and rig.outcomes()[30] == "skipped (cap)"
 
 
 # -- the order ------------------------------------------------------------------------------
@@ -380,6 +419,53 @@ def test_refusals(rig, caplog):
     assert "Not a transcript Collins reads" in caplog.text
 
 
+@pytest.mark.parametrize("answer", [ALREADY_RUNNING_MSGID, "no", RuntimeError("no"), "gone"])
+def test_a_session_that_was_not_started_has_no_stamp(rig, monkeypatch, answer):
+    """It was on the disk for the `ask`, and one from before stands again."""
+    old = NOW - crashresume.LOOP_WINDOW_S - 60
+    rig.state.set_auto_resumed({sid(1): old})
+    if answer == "gone":  # between the look at it and the request
+        monkeypatch.setattr(rig.core, "resume_request", lambda _session_id: None)
+    else:
+        rig.core.answers = {sid(1): answer}
+    rig.run(1)
+    assert "resumed" not in rig.outcomes()[1].split()
+    assert rig.core.stamps_at_ask == ([] if answer == "gone" else [{sid(1): NOW + SETTLE_S}])
+    assert on_disk(rig.core)["auto_resumed"] == {sid(1): old}
+
+
+def test_a_stamp_that_cannot_be_taken_back_costs_nothing_else(rig, monkeypatch, caplog):
+    real = rig.state.set_auto_resumed
+
+    def full(stamps):
+        if sid(1) not in stamps:
+            raise OSError("disk full")
+        real(stamps)
+
+    monkeypatch.setattr(rig.state, "set_auto_resumed", full)
+    rig.core.answers = {sid(1): "no"}
+    rig.run(1, 2)
+    assert rig.outcomes() == {1: "failed (refused)", 2: "resumed"}
+    assert "stamp was not taken back" in caplog.text
+    assert set(on_disk(rig.core)["auto_resumed"]) == {sid(1), sid(2)}
+
+
+@pytest.mark.parametrize("up", [False, True])
+def test_a_session_somebody_has_is_not_asked_for(rig, up):
+    """A window's launch on its way, whose pty the service would close for ours,
+    as much as a CLI that runs."""
+    rig.core.up_after = None
+    rig.plan(1, 2)
+    rig.start()
+    rig.clock.advance(SETTLE - 1)
+    theirs = rig.core.spawn(sid(1))
+    rig.core.sessions[theirs].cli_ever_ran = up
+    rig.clock.advance(1)  # and the next is not kept waiting for it
+    assert rig.core.order() == [sid(2)]
+    assert rig.left()["entries"][0] == {"session": sid(1), "state": "running"}
+    assert rig.core.closed == [] and set(rig.state.get_auto_resumed()) == {sid(2)}
+
+
 def test_a_shell_that_is_gone_before_its_cli_came(rig):
     rig.core.up_after = None
     rig.plan(1, 2)
@@ -455,6 +541,21 @@ def test_one_that_gets_no_box_is_ended(rig, pending):
     assert rig.state.is_sandboxed(sid(1)) and not rig.clock.sources
 
 
+def test_no_box_for_a_pty_that_a_client_has_replaced_says_nothing(rig):
+    rig.state.set_sandboxed(sid(1), True, BOX)
+    rig.core.boxes, rig.core.pending = False, True
+    rig.plan(1)
+    rig.start()
+    rig.clock.advance(SETTLE + 1000)
+    ours = rig.core.sessions[100]
+    rig.core.pending = False
+    theirs = rig.core.spawn(sid(1), sandboxed=True)
+    ours.session.launch_pending = False
+    rig.clock.advance(60_000)
+    assert rig.core.closed == [100] and theirs in rig.core.sessions
+    assert rig.outcomes() == {1: "resumed"}
+
+
 # -- the setting, changed meanwhile ----------------------------------------------------------------
 
 
@@ -482,14 +583,24 @@ def test_put_away_meanwhile_it_is_not_started(rig):
 # -- a plan the last start left -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("age", [60, crashresume.PLAN_STALE_S + 60, 5 * 86_400])
+@pytest.mark.parametrize("age", [60, crashresume.PLAN_STALE_S - SETTLE_S])
 def test_a_plan_left_unfinished_goes_on_where_it_was(rig, age):
-    """However old: its age says something about messages, and a session that
-    was never started again is still down. A message it owes keeps no plan."""
+    """A message it owes keeps no plan."""
     done = {"session": sid(1), "state": "resumed", "message": "due"}
     rig.run(done, 2, {"session": sid(3), "state": "failed", "why": "refused"}, found=NOW - age)
     assert rig.core.order() == [sid(2)] and rig.left() is None
     assert rig.outcomes() == {1: "resumed", 2: "resumed", 3: "failed (refused)"}
+
+
+@pytest.mark.parametrize("age", [crashresume.PLAN_STALE_S, 5 * 86_400])
+def test_an_old_plan_starts_nothing(rig, age):
+    """Whatever its entries would have come to: a stamp, an archive and the
+    setting are not looked at."""
+    rig.state.set_auto_resumed({sid(2): NOW - 600})
+    rig.state.set_archived(sid(3), True)
+    rig.run({"session": sid(1), "state": "resumed"}, 2, 3, 4, found=NOW - age)
+    assert rig.core.asked == [] and rig.left() is None
+    assert rig.outcomes() == {1: "resumed", **{n: "skipped (stale)" for n in (2, 3, 4)}}
 
 
 def test_one_that_was_being_started_as_the_service_died_is_held(rig):
@@ -592,7 +703,7 @@ def test_a_plan_that_is_only_in_memory_is_taken_up(rig, monkeypatch):
 
 @pytest.mark.parametrize("when", ["the store", "the settle", "the reading", "a launch"])
 def test_a_stop_leaves_the_plan_and_starts_nothing_more(rig, when):
-    rig.store._first_scan = when == "the store"
+    rig.store.scanned = when != "the store"
     rig.hold = when == "the reading"
     rig.plan(1, 2)
     one = rig.start()

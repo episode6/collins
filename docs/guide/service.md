@@ -240,14 +240,19 @@ then runs `claude --resume` for one session after the other, 20 at most: the
 next starts once the last one's agent is up. It types nothing into them.
 
 - **Which.** Those whose agent ran when the machine went down, or that a service
-  with no keeper ended as it was shut down. Not one you had closed, archived or
-  trashed, nor a `/bg` agent, which is the CLI's own.
+  with no keeper ended as it was shut down. Not one you had closed, archived
+  (itself or its project) or trashed, nor a `/bg` agent, which is the CLI's own.
 - **How.** As resuming it from the sidebar does: its sandbox, its worktree and its
   variables are there again, a permission mode it was started with is not. If a
-  window opens the session first, that one is left alone.
+  window opens the session first, that one is left alone, also while its agent is
+  still starting.
 - **Once in three hours.** A session that was resumed this way and goes down
   again within three hours is left stopped: it may be what takes the machine
   down. Open it by hand.
+- **Not a list that has gone stale.** A service that stops before it is through
+  leaves the rest to the next one, which starts nothing of a list over an hour old.
+  (That is the list's age: however long the machine itself was down, its sessions
+  come back.)
 - **Not after an ordinary stop.** A restart of the service, *Stop Sessions and
   Quit*, or stopping both units on a machine that stays up brings nothing back.
 

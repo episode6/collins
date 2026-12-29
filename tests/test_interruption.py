@@ -327,7 +327,7 @@ def test_a_plan_is_taken_up_and_a_stop_leaves_it(last, monkeypatch, caplog):
     core = last.start()
     core.start_resume()
     assert core._resumer is None  # a core with no store has nothing to resume from
-    core.store = SimpleNamespace(_first_scan=False)
+    core.store = SimpleNamespace(scanned=True)
     core.start_resume()
     assert "interruption (reboot): 2 session(s) to look at" in caplog.text
     assert core._resumer._settle_ms == 5000 and core._resumer._stagger_ms == 3000
@@ -349,7 +349,7 @@ def test_a_plan_waits_with_the_rows_for_a_keeper_that_can_be_read(last):
     last.left(agent(sid(1)), stopped=2000.0)
     core = last.start()
     plan = last.plan()
-    core.store = SimpleNamespace(_first_scan=False)
+    core.store = SimpleNamespace(scanned=True)
     core.keeper_unread = True
     core.start_resume()
     assert core._resumer is None and last.plan() == plan
