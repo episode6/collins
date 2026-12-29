@@ -200,6 +200,7 @@ from . import (
     ptyserver,
     reach,
     reachserver,
+    resumer,
     storefeed,
     termstream,
     tokenuse,
@@ -603,6 +604,7 @@ class ServiceCore:
         self._boot = ""
         self._keeper_word = crashresume.KEEPER_NONE
         self._run_recorded = False
+        self._resumer: resumer.Resumer | None = None  # while there is a plan (start_resume)
 
     # -- the keeper and the adoption (PR-3.6, §3.10 item 2)
 
@@ -697,18 +699,33 @@ class ServiceCore:
 
     def start_resume(self) -> None:
         """The service is up: what `adopt_ptys` found an interruption to have
-        taken is taken up. For now it is logged and dropped."""
-        plan = self.state.get_interruption(self.app_id) if self.state is not None else None
-        if plan is None:
+        taken, or the last start left unfinished, is taken up (`resumer`). Not
+        beside a keeper that can't be read: the sessions may run in it, and the
+        plan waits, as the rows do."""
+        if self.state is None or self.store is None or self.keeper_unread:
             return
-        log.warning(
-            "interruption (%s): %d session(s) recorded, nothing resumes them yet",
-            plan["kind"], len(plan["entries"]),
-        )
+        if self.state.get_interruption(self.app_id) is None:
+            return
+        seconds = web_mod._debug_seconds
         try:
-            self.state.set_interruption(self.app_id, None)
-        except OSError as exc:
-            log.error("the interruption's plan was not removed (%s)", exc)
+            self._resumer = resumer.Resumer(
+                self,
+                settle_s=seconds("COLLINS_RESUME_SETTLE_S", resumer.SETTLE_S, self.debug),
+                stagger_s=seconds("COLLINS_RESUME_STAGGER_S", resumer.STAGGER_S, self.debug),
+            )
+            self._resumer.start()
+        except Exception:
+            log.exception("the interrupted sessions could not be taken up")
+
+    def stop_resume(self) -> None:
+        """Nothing more is resumed by this service; the plan stays in the state
+        for the next. Called again, it does nothing."""
+        going, self._resumer = self._resumer, None
+        if going is not None:
+            try:
+                going.stop()
+            except Exception:
+                log.exception("the resuming of interrupted sessions could not be stopped")
 
     def adopt_ptys(self) -> list[int]:
         """At start, before the store: every pty the keeper lists whose row
@@ -5680,6 +5697,7 @@ class ServiceCore:
             log.exception("the prompts start_session still held could not be kept")
 
     def _stop_services(self) -> None:
+        self.stop_resume()
         self.cancel_restart()
         self.shells.stop()
         # Nothing that waits for a session to end goes on: a suspend empties

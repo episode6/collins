@@ -6,8 +6,9 @@ killed, the next service finds rows in the pty table that the keeper has no
 pty for. This module says from those rows, and from what the last service
 wrote of its own run, whether that was an interruption, of which kind, and
 which sessions it took (``~/specs/collins/resume-after-crash.md``). Pure: no
-GTK, no GLib, nothing of Collins imported; `ServiceCore.adopt_ptys` feeds it
-and `AppState` keeps what it makes.
+GTK, no GLib, nothing of Collins imported; `ServiceCore.adopt_ptys` feeds it,
+`AppState` keeps what it makes and `service/resumer.py` works through the plan,
+in the order `transcript_facts` gives it.
 
 Three keys of ``state.json``, all the service's alone:
 
@@ -51,11 +52,14 @@ feature inert, never wrong.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
 
@@ -360,3 +364,109 @@ def clean_auto_resumed(raw: object, now: float | None = None) -> dict[str, float
         stamps = {k: v for k, v in stamps.items() if abs(now - v) < LOOP_WINDOW_S}
     newest = set(sorted(stamps, key=stamps.__getitem__, reverse=True)[:AUTO_RESUMED_MAX])
     return {k: v for k, v in stamps.items() if k in newest}
+
+
+# ---- the transcript, as the interruption left it --------------------------------------
+
+# A line longer than this is passed over, so that a reading takes constant memory.
+_LINE_MAX = 16 * 1024 * 1024
+# What the CLI writes for the person who interrupts a turn, which ends it with no
+# `turn_duration`; and the "model" of what it writes in the agent's place.
+_INTERRUPTED = "[Request interrupted by user"
+_SYNTHETIC = "<synthetic>"
+_TURN_ORIGINS = ("human", "task_notification")
+
+
+@dataclass(frozen=True)
+class TranscriptFacts:
+    """What a transcript said when its session went down."""
+
+    working: bool  # a turn was open: started by somebody, or written in by the agent
+    waiting: int = 0  # background work it was waiting on (not read yet)
+    last_at: float | None = None  # when its last record was written
+
+
+def transcript_facts(path: str | os.PathLike | None, size: int | None) -> TranscriptFacts | None:
+    """What the first *size* bytes of the transcript at *path* say of the
+    session (`TranscriptFacts`): the length it had at the start that found the
+    interruption, so that nothing the resumed CLI or a person writes counts.
+    None with no *size*, for a file that can't be read, and for one that is
+    shorter now. Every way this can be wrong is toward "not working"."""
+    if path is None or size is None:
+        return None
+    working = False
+    last_at = None
+    try:
+        with open(path, "rb") as fh:
+            if os.fstat(fh.fileno()).st_size < size:
+                return None
+            for record in _records(fh, size):
+                if record.get("isSidechain"):
+                    continue
+                working = _working_after(record, working)
+                stamp = _epoch(record.get("timestamp"))
+                last_at = last_at if stamp is None else stamp
+    except OSError:
+        return None
+    return TranscriptFacts(working=working, last_at=last_at)
+
+
+def _records(fh, size: int) -> Iterable[dict]:
+    """The JSON objects on the lines of the first *size* bytes of *fh*; what is
+    none is passed over, the last line cut short by a crash among it."""
+    left = size
+    whole = True  # the line is read from its start
+    while left > 0:
+        piece = fh.readline(min(left, _LINE_MAX))
+        if not piece:
+            return
+        left -= len(piece)
+        ends = piece.endswith(b"\n") or left <= 0
+        if whole and ends:
+            try:
+                record = json.loads(piece)
+            except (ValueError, RecursionError):
+                record = None
+            if isinstance(record, dict):
+                yield record
+        whole = ends
+
+
+def _working_after(record: Mapping, working: bool) -> bool:
+    """Whether the session is at work after *record*, when it was *working*
+    before it. A note the CLI writes by itself starts nothing."""
+    kind = record.get("type")
+    message = record.get("message")
+    message = message if isinstance(message, dict) else {}
+    if kind == "system":
+        return False if record.get("subtype") == "turn_duration" else working
+    if kind == "assistant":
+        return message.get("model") != _SYNTHETIC
+    if kind != "user" or record.get("isMeta"):
+        return working
+    content = message.get("content")
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        blocks = [block for block in content if isinstance(block, dict)]
+        if any(block.get("type") == "tool_result" for block in blocks):
+            return working
+        text = " ".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
+    else:
+        return working
+    if text.startswith(_INTERRUPTED):
+        return False
+    if record.get("isCompactSummary"):
+        return working
+    return True if record.get("turnOrigin") in _TURN_ORIGINS else working
+
+
+def _epoch(value: object) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        # A trailing "Z" is not read before Python 3.11.
+        when = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None

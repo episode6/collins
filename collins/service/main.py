@@ -1080,6 +1080,7 @@ class Service:
             return
         self.stopping = True
         self.core.record_stopping()  # first: the machine may be going down
+        self.core.stop_resume()  # or a session would be started while the others end
         sd_notify("STOPPING=1", self.notify_socket)
         try:
             self.core.stop_web()  # whoever may come from a network, first

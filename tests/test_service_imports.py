@@ -46,6 +46,7 @@ def test_the_service_and_the_api_load_no_gtk():
         "webattachments",  # a session's attachments, for a phone
         "weblists",  # and what it lists
         "weblaunch",  # and what it starts
+        "resumer",  # what a crash took, resumed
         "keeper",  # PR-3.6: the keeper (stdlib only) and its client
     ):
         assert f"collins.service.{name}" in modules, name

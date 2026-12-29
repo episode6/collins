@@ -320,15 +320,39 @@ def test_a_state_that_cannot_be_written_stops_neither_the_start_nor_the_stop(las
     monkeypatch.undo()
 
 
-def test_nothing_resumes_a_plan_yet_and_it_is_not_left_behind(last, caplog):
+def test_a_plan_is_taken_up_and_a_stop_leaves_it(last, monkeypatch, caplog):
+    """`tests/test_resumer.py` has what becomes of it."""
+    monkeypatch.setenv("COLLINS_RESUME_SETTLE_S", "0.1")  # nothing to a service with no debug API
     last.left(agent(sid(1)), agent(sid(2)), stopped=2000.0)
     core = last.start()
     core.start_resume()
-    assert "interruption (reboot): 2 session(s) recorded, nothing resumes them yet" in caplog.text
-    assert last.plan() is None
+    assert core._resumer is None  # a core with no store has nothing to resume from
+    core.store = SimpleNamespace(_first_scan=False)
+    core.start_resume()
+    assert "interruption (reboot): 2 session(s) to look at" in caplog.text
+    assert core._resumer._settle_ms == 5000 and core._resumer._stagger_ms == 3000
+    core.stop_resume()
+    core.stop_resume()
+    assert core._resumer is None and len(last.plan()["entries"]) == 2
+    core.debug = True
+    core.start_resume()
+    assert core._resumer._settle_ms == 100 and core._resumer._stagger_ms == 3000
+    core.stop_resume()
+    core.state.set_interruption(APP, None)
     caplog.clear()
     core.start_resume()
-    assert caplog.text == ""
+    assert caplog.text == "" and core._resumer is None
+
+
+def test_a_plan_waits_with_the_rows_for_a_keeper_that_can_be_read(last):
+    """What the last start left unfinished may run in it."""
+    last.left(agent(sid(1)), stopped=2000.0)
+    core = last.start()
+    plan = last.plan()
+    core.store = SimpleNamespace(_first_scan=False)
+    core.keeper_unread = True
+    core.start_resume()
+    assert core._resumer is None and last.plan() == plan
 
 
 def test_a_core_with_no_state_records_nothing(tmp_path):
@@ -396,7 +420,10 @@ def test_a_service_tells_a_restart_from_a_reboot_a_crash_and_a_kill(tmp_path):
 
     live = LiveService(tmp_path, app_id="com.example.Interrupted", keeper=True)
     live.log = tmp_path / "service.log"
-    live.env.update(SHELL="/bin/sh", COLLINS_BOOT_ID="boot-1", COLLINS_LOG="WARNING")
+    live.env.update(
+        SHELL="/bin/sh", COLLINS_BOOT_ID="boot-1", COLLINS_LOG="WARNING", COLLINS_DEBUG_API="1",
+        COLLINS_RESUME_SETTLE_S="0.1",
+    )
     tools, cwd = tmp_path / "bin", tmp_path / "work"
     tools.mkdir()
     cwd.mkdir()
@@ -442,6 +469,14 @@ def test_a_service_tells_a_restart_from_a_reboot_a_crash_and_a_kill(tmp_path):
         live.proc = None
         live.env["COLLINS_BOOT_ID"] = boot
 
+    def found(kind: str) -> bool:
+        """An interruption of that kind, gone through: the session was never
+        spoken to, so has no transcript, and there is nothing to resume."""
+        pump(lambda: live.state()["interruptions"] == {}, timeout=15, what="the plan's end")
+        first, last = said()
+        assert last == f"interruption ({kind}): done: nothing to resume"
+        return first == f"interruption ({kind}): 1 session(s) to look at" and rows() == {}
+
     def said() -> list[str]:
         lines = [line for line in live.log.read_text().splitlines() if "interruption (" in line]
         live.log.write_text("")
@@ -461,18 +496,17 @@ def test_a_service_tells_a_restart_from_a_reboot_a_crash_and_a_kill(tmp_path):
 
         down(signal.SIGTERM, "boot-2")
         live.start()
-        assert said() == ["interruption (reboot): 1 session(s) recorded, nothing resumes them yet"]
-        assert rows() == {} and live.state()["interruptions"] == {}
+        assert found("reboot")
 
         session()
         down(signal.SIGKILL, "boot-3")
         live.start()
-        assert said() == ["interruption (crash): 1 session(s) recorded, nothing resumes them yet"]
+        assert found("crash")
 
         session()
         down(signal.SIGKILL, "boot-3")
         live.start()
-        assert said() == ["interruption (killed): 1 session(s) recorded, nothing resumes them yet"]
+        assert found("killed")
     finally:
         live.close()
         for child in children:
