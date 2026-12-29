@@ -545,6 +545,13 @@ downloads of each version, see the
   as the archive landed. It now closes early only when the session or
   project it is about leaves the list.
 
+- **A reboot stops the service before its sessions.** The service's systemd
+  unit is now ordered after the keeper's, so when the machine shuts down the
+  service has recorded which sessions were running before they end. The
+  packages bring the new unit; after a pip or pipx upgrade, write it again with
+  `collins --install-desktop`, or `collins-service --install-server-units` on a
+  headless machine.
+
 - **The version banner tells builds apart.** A debug window and a debug
   service each name the commit they run, and a service installed with
   `scripts/install-service.sh` names the commit it was installed from, so
