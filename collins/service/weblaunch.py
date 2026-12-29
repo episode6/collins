@@ -494,12 +494,15 @@ class Launcher:
 
     # -- a resume ------------------------------------------------------------------------
 
-    def resume(self, session_id: str, device: str) -> str:
-        """Resume the session, which is one the lists have: the launch's id, or
-        "" for one that runs already (`ServiceCore.resume_request`)."""
+    def resume(self, session_id: str, device: str) -> str | None:
+        """Resume the session: the launch's id, "" for one that runs already, or
+        None for one the store does not know (any more), of which nothing is
+        asked (`ServiceCore.resume_request`)."""
         core = self._core
         session = core.store.get_session(session_id)
         request = core.resume_request(session_id)
+        if request is None:
+            return None
         reply = core.ask(request)
         if not reply.get("ok") and reply.get("msgid") == ALREADY_RUNNING_MSGID:
             return ""

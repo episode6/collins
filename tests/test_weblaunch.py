@@ -820,6 +820,11 @@ def test_a_resume_that_is_refused(rig, old):
     assert (page["state"], page["text"]) == ("failed", (HELD_BY_KEEPER_MSGID, {}))
 
 
+def test_a_session_the_store_lost_is_not_asked_for(rig, old):
+    assert rig.launcher.resume("nobody", "phone") is None
+    assert rig.core.asked == []
+
+
 # -- a project ---------------------------------------------------------------------------------------------
 
 

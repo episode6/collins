@@ -706,7 +706,7 @@ class ServiceCore:
             return
         if self.state.get_interruption(self.app_id) is None:
             return
-        seconds = web_mod._debug_seconds
+        seconds = web_mod.debug_seconds
         try:
             self._resumer = resumer.Resumer(
                 self,

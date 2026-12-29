@@ -462,7 +462,9 @@ def test_first_scan_sweeps_orphan_chat_dirs(app_state, projects_dir, chats_dir, 
 
     store = store_mod.SessionStore(app_state.AppState())
     sessions = discover_sessions()
+    assert not store.scanned
     store._on_scanned(sessions)
+    assert store.scanned
     assert swept == [{s.cwd for s in sessions if s.cwd}]
 
     store._on_scanned(sessions)  # later rescans don't sweep again

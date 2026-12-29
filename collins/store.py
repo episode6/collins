@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-27. Full change history: git log for this file.
+# fork. Last modified: 2026-12-29. Full change history: git log for this file.
 
 """SessionStore: the single source of truth between disk and UI.
 
@@ -248,6 +248,11 @@ class SessionStore(GObject.Object):
             if self._rescan:
                 self.refresh()
         return GLib.SOURCE_REMOVE
+
+    @property
+    def scanned(self) -> bool:
+        """Whether the first scan is in: until then the store knows no session."""
+        return not self._first_scan
 
     def _land_sessions(self, sessions: list[Session]) -> None:
         self._last_sessions = sessions
