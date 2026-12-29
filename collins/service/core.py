@@ -357,6 +357,8 @@ WEB_NOT_SAVED_MSGID = N_(
     "revoke again."
 )
 WEB_TITLE = N_("Web interface")
+# The title of the rows on what a crash or a reboot took (`_interrupted_notify`).
+INTERRUPTED_TITLE = N_("Collins")
 
 
 # What a refused `close {mode: background}` says for each of the gate's
@@ -3516,6 +3518,15 @@ class ServiceCore:
         if self.notifications is not None:
             self.notifications.post(notifycenter.KIND_WEB, "", WEB_TITLE, "", msgid, args)
             self.notifications.sink(notifycenter.KIND_WEB, "", WEB_TITLE, "", english(msgid, args))
+
+    def _interrupted_notify(self, msgid: str, args: dict, *, always: bool = False) -> None:
+        """What became of sessions that a crash or a reboot took (`resumer`),
+        told as `_web_notify` tells; with *always* the notify_command runs
+        whoever is subscribed."""
+        if self.notifications is not None:
+            kind, title = notifycenter.KIND_INTERRUPTED, INTERRUPTED_TITLE
+            self.notifications.post(kind, "", title, "", msgid, args)
+            self.notifications.sink(kind, "", title, "", english(msgid, args), always=always)
 
     @staticmethod
     def _no_web(message: protocol.Message) -> dict:

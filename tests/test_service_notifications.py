@@ -14,7 +14,14 @@ from collins import newchat, notifycenter
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
 from collins.apilink import Link
-from collins.notifycenter import KIND_ARCHIVED_RUNNING, KIND_BELL, KIND_MESSAGE, KIND_UPDATE, KIND_WEB
+from collins.notifycenter import (
+    KIND_ARCHIVED_RUNNING,
+    KIND_BELL,
+    KIND_INTERRUPTED,
+    KIND_MESSAGE,
+    KIND_UPDATE,
+    KIND_WEB,
+)
 from collins.remotenotify import RemoteNotifications
 from collins.service import notifications as noti
 from collins.service.notifications import ServiceNotifications
@@ -215,25 +222,28 @@ def test_a_row_of_a_snapshot_is_never_announced(service):
     assert [row.id for row in heard] == [after.id]
 
 
-def test_a_row_of_the_web_interface_is_announced_with_no_session(service):
-    """A phone being paired is news to the person wherever they are."""
+@pytest.mark.parametrize("kind", [KIND_WEB, KIND_INTERRUPTED])
+def test_one_of_the_services_own_words_is_announced_with_no_session(service, kind):
+    """A phone being paired is news to the person wherever they are, and so is
+    what a crash did to their sessions."""
     link, mirror, heard = announced(service)
-    row = service.post(KIND_WEB, "", "Web interface", "", "Paired {name}", {"name": "x"})
-    assert [(r.id, r.kind, r.session_id, r.body) for r in heard] == [(row.id, KIND_WEB, "", "Paired x")]
-    assert mirror.unread_of_kind(KIND_WEB) == {row.id}
+    row = service.post(kind, "", "Collins", "", "Paired {name}", {"name": "x"})
+    assert [(r.id, r.kind, r.session_id, r.body) for r in heard] == [(row.id, kind, "", "Paired x")]
+    assert mirror.unread_of_kind(kind) == {row.id}
     mirror.mark_read(row.id)
-    assert mirror.unread_of_kind(KIND_WEB) == frozenset()
+    assert mirror.unread_of_kind(kind) == frozenset()
 
 
-def web_row(service, name, **kw):
-    return service.post(KIND_WEB, "", "Web interface", "", "Paired {name}", {"name": name}, **kw)
+@pytest.mark.parametrize("kind", [KIND_WEB, KIND_INTERRUPTED])
+def test_an_unread_word_of_the_services_own_in_a_snapshot_is_announced_once(service, kind):
+    """The first window after a phone was paired says so (mobile-web D44), as
+    the first after a crash does: nobody was there when it was."""
 
+    def word(name, **kw):
+        return service.post(kind, "", "Collins", "", "Paired {name}", {"name": name}, **kw)
 
-def test_an_unread_web_row_of_a_snapshot_is_announced_once(service):
-    """The first window after a phone was paired says so (mobile-web D44):
-    nobody was there when it was."""
-    first, second = web_row(service, "a"), web_row(service, "b")
-    web_row(service, "seen", read=True)
+    first, second = word("a"), word("b")
+    word("seen", read=True)
     service.post(KIND_MESSAGE, "s1", "t", "p", "a message", None)
     bell_from_the_service(service)
     link = Link_(service)
@@ -244,13 +254,13 @@ def test_an_unread_web_row_of_a_snapshot_is_announced_once(service):
     assert heard == []  # not before the history is whole
     mirror.resynced()
     assert heard == [(first.id, True), (second.id, True)]
-    live = web_row(service, "live")
+    live = word("live")
     assert heard.pop() == (live.id, True)
 
     def reconnect():
         service.unsubscribe(link)
         mirror.reset()
-        gap = web_row(service, "in the gap")
+        gap = word("in the gap")
         service.subscribe(link, link.deliver)
         mirror.resynced()
         return gap
@@ -268,12 +278,13 @@ def test_an_unread_web_row_of_a_snapshot_is_announced_once(service):
     assert announced(service)[2] == []
 
 
-def test_a_web_rows_title_is_collins_own_words(service, monkeypatch):
+@pytest.mark.parametrize("kind", [KIND_WEB, KIND_INTERRUPTED])
+def test_the_title_of_the_services_own_words_is_translated(service, monkeypatch, kind):
     from collins import remotenotify
 
     monkeypatch.setattr(remotenotify, "translate", lambda text, args=None: f"<{text}>")
     _link, mirror = connect(service)
-    web_row(service, "a")
+    service.post(kind, "", "Web interface", "", "Paired {name}", {"name": "a"})
     service.post(KIND_MESSAGE, "s1", "Web interface", "p", "x", None)
     assert [row.title for row in mirror.rows()] == ["Web interface", "<Web interface>"]
 
@@ -565,6 +576,21 @@ def test_the_cores_subscribers_decide_when_given(script):
     assert svc.sink("message", "s1", "t", "p", "b") is False
     attached.clear()
     assert svc.sink("message", "s1", "t", "p", "b") is True
+
+
+def test_one_row_goes_to_the_command_whoever_is_subscribed(script):
+    path, recorded = script
+    svc = sink_service(str(path), clients=True)
+    assert svc.sink(KIND_INTERRUPTED, "", "Collins", "", "Not this one") is False
+    assert not (path.parent / "out.txt").exists()
+    assert svc.sink(KIND_INTERRUPTED, "", "Collins", "", "Left stopped", always=True) is True
+    ran = recorded()
+    assert "COLLINS_NOTIFY_KIND=interrupted" in ran and "COLLINS_NOTIFY_BODY=Left stopped" in ran
+
+
+@pytest.mark.parametrize("clients", [False, True])
+def test_with_no_command_set_not_even_that_one_runs(clients):
+    assert sink_service("", clients=clients).sink(KIND_INTERRUPTED, "", "t", "", "b", always=True) is False
 
 
 def test_an_empty_setting_runs_nothing():

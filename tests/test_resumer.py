@@ -1,8 +1,8 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 """The resumer (`collins.service.resumer`, spec ~/specs/collins/
 resume-after-crash.md §3.7) on a fake core, clock and timers, over a real
-state: what is started of a plan, when, in which order, and what each entry
-ends as. How the plan comes about is `tests/test_interruption.py`'s, and the
+state: what is started of a plan, when, in which order, what each entry ends as,
+and what the person is told of it. How the plan comes about is `tests/test_interruption.py`'s, and the
 whole road `scripts/check_crash_resume.py`'s.
 """
 
@@ -16,6 +16,7 @@ from test_startsession import Clock
 
 from collins import crashresume
 from collins.api.protocol import ALREADY_RUNNING_MSGID
+from collins.i18n import english
 from collins.service import resumer
 from collins.service.core import ServiceCore
 from collins.service.resumer import FACTS_WAIT_S, LAUNCH_WAIT_S, RESUME_MAX, SETTLE_S, STAGGER_S, Resumer
@@ -52,6 +53,9 @@ class Store:
     def disconnect(self, handler):
         del self.handlers[handler]  # KeyError: twice
 
+    def display_name(self, session):
+        return session.name
+
     def refreshed(self):
         for handler in list(self.handlers.values()):
             handler(self, True)
@@ -75,9 +79,16 @@ class Core:
         self.requests: list[dict] = []
         self.closed: list[int] = []
         self.stamps_at_ask: list[dict] = []
+        self.told: list[tuple[str, bool]] = []  # each row as it reads, and its `always`
+        self.on_tell = None
         self.starter = SessionStarter(self, self.clock.timeout_add, self.clock.source_remove)
 
     resume_request = ServiceCore.resume_request
+
+    def _interrupted_notify(self, msgid, args, *, always=False):
+        if self.on_tell is not None:
+            self.on_tell()
+        self.told.append((english(msgid, args), always))
 
     def _get_setting(self, key):
         return self.state.get_setting(key)
@@ -144,7 +155,7 @@ def rig(app_state, tmp_path, caplog):
         path.write_text("{}\n")
         here = {
             "resume_at": str(tmp_path), "jsonl_path": path, "provider": "claude", "has_transcript": True,
-            "project_name": "alpha",
+            "project_name": "alpha", "name": f"task {n}",
         }
         core.store.known[sid(n)] = SimpleNamespace(**{**here, **more})
         return path
@@ -574,6 +585,155 @@ def test_no_box_for_a_pty_that_a_client_has_replaced_says_nothing(rig):
     assert rig.outcomes() == {1: "resumed"}
 
 
+# -- what the person is told --------------------------------------------------------------------------
+
+
+KILLED_AGAIN = "Stopped again soon after an automatic resume, and left stopped"
+
+
+@pytest.mark.parametrize("kind, resumed, stopped", [
+    ("reboot", "Sessions resumed after the machine restarted",
+     "Sessions stopped when the machine restarted"),
+    ("crash", "Sessions resumed after the machine went down unexpectedly",
+     "Sessions stopped when the machine went down unexpectedly"),
+    ("killed", "Sessions resumed after their processes were killed",
+     "Sessions stopped when their processes were killed"),
+])
+def test_a_row_for_what_became_of_them_by_kind(rig, kind, resumed, stopped):
+    rig.run(1, {"session": sid(2), "state": "running"}, kind=kind)
+    assert rig.core.told == [(f"{resumed} (2): task 1, task 2", False)]
+    rig.core.told.clear()
+    rig.state.set_setting(crashresume.SETTING, "off")
+    rig.run(3, kind=kind)
+    assert rig.core.told == [(f"{stopped} (1): task 3", False)]
+
+
+def test_each_outcome_has_its_one_row(rig):
+    """And only the held ones go to the command whoever is there."""
+    rig.state.set_auto_resumed({sid(2): NOW - 600})
+    rig.state.set_archived(sid(3), True)
+    del rig.store.known[sid(4)]
+    rig.core.answers = {sid(5): "no", sid(6): ALREADY_RUNNING_MSGID}
+    agent = {"session": sid(7), "state": "skipped", "why": "agent"}
+    cap = {"session": sid(8), "state": "skipped", "why": "cap"}
+    unsaved = {"session": sid(9), "state": "failed", "why": "unsaved"}
+    rig.run(1, 2, 3, 4, 5, 6, agent, cap, unsaved)
+    assert rig.core.told == [
+        ("Sessions resumed after the machine went down unexpectedly (2): task 1, task 6", False),
+        (f"{KILLED_AGAIN} (1): task 2", True),
+        ("Not resumed automatically (4): task 5, task 7, task 8, …", False),
+    ]
+
+
+def test_a_plan_too_old_says_who_was_left_out(rig):
+    rig.state.set_archived(sid(2), True)
+    rig.run(1, 2, found=NOW - 2 * crashresume.PLAN_STALE_S)
+    assert rig.core.told == [("Not resumed automatically (1): task 1", False)]
+
+
+@pytest.mark.parametrize("setting", ["reopen", "off"])
+def test_nobody_is_told_of_what_was_put_away_or_is_gone(rig, setting):
+    rig.state.set_setting(crashresume.SETTING, setting)
+    rig.state.set_archived(sid(1), True)
+    del rig.store.known[sid(2)]
+    rig.run(1, 2)
+    assert rig.core.told == [] and rig.left() is None
+
+
+def test_switched_off_meanwhile_both_are_told_of(rig):
+    rig.plan(1, 2)
+    rig.start()
+    rig.clock.advance(SETTLE + 1000)
+    assert rig.core.told == []  # not before it is all over
+    rig.state.set_setting(crashresume.SETTING, "off")
+    rig.clock.advance(60_000)
+    assert [text.partition(":")[2] for text, _always in rig.core.told] == [" task 1", " task 2"]
+
+
+def test_names_are_one_line_cut_short_and_three_at_most(rig):
+    long = "x" * 39 + " and then some"
+    rig.know(1, name="a\n  title\tof {n} lines")
+    rig.know(2, name=long)
+    rig.know(3, name="  ")
+    done = [{"session": sid(n), "state": "resumed"} for n in (1, 2, 3)]
+    head = "Sessions resumed after the machine went down unexpectedly"
+    rig.run(*done)
+    assert rig.core.told == [(f"{head} (3): a title of {{n}} lines, {'x' * 39}, {sid(3)[:8]}", False)]
+    rig.core.told.clear()
+    del rig.store.known[sid(2)]  # since it was resumed
+    rig.run(*done, {"session": sid(4), "state": "resumed"})
+    assert rig.core.told[0][0].endswith(f"(4): a title of {{n}} lines, {sid(2)[:8]}, {sid(3)[:8]}, …")
+
+
+def test_a_plan_is_told_once(rig):
+    """Its last start had told, and did not get to remove it."""
+    rig.run({"session": sid(1), "state": "resumed"}, 2, told=True)
+    assert rig.outcomes() == {1: "resumed", 2: "resumed"} and rig.core.told == []
+
+
+def test_the_plan_says_that_it_was_told(rig, monkeypatch):
+    kept = []
+    real = rig.state.set_interruption
+    monkeypatch.setattr(
+        rig.state, "set_interruption",
+        lambda app_id, plan: (kept.append((plan and plan["told"], len(rig.core.told))), real(app_id, plan)),
+    )
+    rig.run(1)
+    assert kept[-2:] == [(True, 1), (None, 1)]
+
+
+def test_a_row_that_cannot_be_posted_costs_that_row(rig, caplog):
+    rig.state.set_auto_resumed({sid(2): NOW - 600})
+    broken = [RuntimeError("no")]
+
+    def fails_once():
+        if broken:
+            raise broken.pop()
+
+    rig.core.on_tell = fails_once
+    rig.run(1, 2)
+    assert rig.core.told == [(f"{KILLED_AGAIN} (1): task 2", True)]
+    assert "could not be told" in caplog.text and rig.left() is None
+
+
+def no_box_yet(rig):
+    """A sandboxed session's launch that waits for its worktree, and gets no
+    box in the end."""
+    rig.state.set_sandboxed(sid(1), True, BOX)
+    rig.core.boxes, rig.core.pending = False, True
+    rig.plan(1)
+    rig.start()
+
+
+def test_no_box_after_it_was_told_of_as_resumed_is_told_once_more(rig):
+    no_box_yet(rig)
+    rig.clock.advance(SETTLE + 60_000)
+    resumed = ("Sessions resumed after the machine went down unexpectedly (1): task 1", False)
+    assert rig.core.told == [resumed] and rig.left() is None
+    rig.core.sessions[100].session.launch_pending = False
+    rig.clock.advance(60_000)
+    assert rig.core.told == [resumed, ("Not resumed automatically (1): task 1", False)]
+    assert rig.core.closed == [100] and rig.left() is None and not rig.clock.sources
+
+
+def test_no_box_before_anything_was_told_is_one_row(rig):
+    no_box_yet(rig)
+    rig.clock.advance(SETTLE + 1000)
+    rig.core.sessions[100].session.launch_pending = False
+    rig.clock.advance(60_000)
+    assert rig.core.told == [("Not resumed automatically (1): task 1", False)]
+
+
+def test_no_box_once_the_service_stops_is_told_to_nobody(rig):
+    no_box_yet(rig)
+    rig.clock.advance(SETTLE + 60_000)
+    rig.core.told.clear()
+    rig.resumer.stop()
+    rig.core.sessions[100].session.launch_pending = False
+    rig.clock.advance(60_000)
+    assert rig.core.told == [] and rig.core.closed == [100]
+
+
 # -- the setting, changed meanwhile ----------------------------------------------------------------
 
 
@@ -743,7 +903,7 @@ def test_a_stop_leaves_the_plan_and_starts_nothing_more(rig, when):
     for land in rig.later:
         land()
     rig.clock.advance(600_000)
-    assert rig.core.asked == asked and not rig.clock.sources
+    assert rig.core.asked == asked and not rig.clock.sources and rig.core.told == []
     states = [e["state"] for e in on_disk(rig.core)["interruptions"][APP]["entries"]]
     assert states == (["resumed", "pending"] if asked else ["pending", "pending"])
 

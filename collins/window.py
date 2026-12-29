@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-27. Full change history: git log for this file.
+# fork. Last modified: 2026-12-29. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -6180,7 +6180,7 @@ class MainWindow(Adw.ApplicationWindow):
     def announce_posted(self, row: Notification) -> None:
         """The service posted *row* for a session no window has a tab for (a
         `notify_user` message it answered itself, or a bell off the
-        session's pty), or for none (the web interface's): send it out the
+        session's pty), or for none (the service's own words): send it out the
         way a tab's own goes. The row is in the history already, and a
         message's session flagged; with *Bells from other sessions* off a
         bell is that row and nothing more."""
@@ -6267,10 +6267,10 @@ class MainWindow(Adw.ApplicationWindow):
         if notifycenter.DELIVER_SOUND in deliveries:
             notifysound.play(self.state.get_setting(notifypanel.SOUND_SETTING))
         if notifycenter.DELIVER_DESKTOP in deliveries:
-            # The web interface's rows have no session to be keyed by. Each
-            # is one of its own: a later one must not take a pairing down.
-            web = notification is not None and notification.kind == notifycenter.KIND_WEB
-            self._send_desktop_notification(page, key, title, body, sent_as=notification.id if web else "")
+            # The service's own words have no session to be keyed by. Each is
+            # one of its own: a later one must not take a pairing down.
+            word = notification is not None and notification.kind in notifycenter.SERVICE_WORDS
+            self._send_desktop_notification(page, key, title, body, sent_as=notification.id if word else "")
         return deliveries
 
     def _notification_identity(self, page: Adw.TabPage) -> tuple[str, str, str]:
@@ -6457,7 +6457,7 @@ class MainWindow(Adw.ApplicationWindow):
         the window, as the desktop notification's click does today. An
         update row (a newer Collins, see updatecheck) has no session to go
         to: its click opens the release's page in the browser, and counts
-        as opened. A web row (the web interface) has none either, and lands
+        as opened. One of the service's own words has none either, and lands
         on the window. Nor has the row about archived sessions that run on: its
         click asks whether to stop them.
         """

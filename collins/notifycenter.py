@@ -93,9 +93,18 @@ KIND_WEB = "web"  # the web interface: a phone was paired, or pairing is paused
 # Sessions are archived and still run (the service's one look at the upgrade to
 # a version that stops what is archived). No session, like an update.
 KIND_ARCHIVED_RUNNING = "archived-running"
+# What a crash or a reboot did to the sessions, and what the service did about it.
+KIND_INTERRUPTED = "interrupted"
 KINDS = frozenset(
-    {KIND_MESSAGE, KIND_BELL, KIND_FINISHED, KIND_UPDATE, KIND_ARCHIVED_RUNNING, KIND_WEB}
+    {
+        KIND_MESSAGE, KIND_BELL, KIND_FINISHED, KIND_UPDATE, KIND_ARCHIVED_RUNNING, KIND_WEB,
+        KIND_INTERRUPTED,
+    }
 )
+# The service's own word to the person, about no session, its title Collins' and
+# not a name. Posted with nobody there as often as not, so a window tells of one
+# it finds unread in its snapshot too, once (`remotenotify`).
+SERVICE_WORDS = frozenset({KIND_WEB, KIND_INTERRUPTED})
 
 # Where the user is, relative to the session that spoke up. "Active" is
 # Gtk.Window.is_active(); the app-level answer is "any main window is active".
@@ -256,9 +265,9 @@ _TABLE: dict[tuple[str, str], frozenset[str]] = {
     (KIND_ARCHIVED_RUNNING, FOCUS_ELSEWHERE): frozenset({DELIVER_CARD, DELIVER_SOUND, DELIVER_ROW}),
     (KIND_ARCHIVED_RUNNING, FOCUS_UNFOCUSED): frozenset({DELIVER_DESKTOP, DELIVER_SOUND, DELIVER_ROW}),
 }
-# The web interface speaks as a message does; about no session, so there is no
-# row to flag.
-_TABLE |= {(KIND_WEB, focus): _TABLE[(KIND_MESSAGE, focus)] for focus in FOCUSES}
+# The service's own words go out as a message does; about no session, so there is
+# no row to flag.
+_TABLE |= {(kind, focus): _TABLE[(KIND_MESSAGE, focus)] for kind in SERVICE_WORDS for focus in FOCUSES}
 
 
 def delivery(kind: str, focus: str, announce_finished_runs: bool = False) -> frozenset[str]:
@@ -428,7 +437,7 @@ class Notification:
     session_id: str
     title: str  # the session title at raise time
     project: str  # project name, for the row's footer / eyebrow
-    kind: str  # KIND_MESSAGE | KIND_BELL | KIND_FINISHED | KIND_UPDATE | KIND_ARCHIVED_RUNNING | KIND_WEB
+    kind: str  # one of KINDS
     body: str  # the message; bell_body() / "Finished a run"
     when: float  # time.time()
     read: bool = False
@@ -644,9 +653,9 @@ class NotificationCenter:
         on (see App._on_notifications_changed)."""
         return bool(self.unread_of_kind(kind))
 
-    def unread_of_kind(self, kind: str) -> frozenset[str]:
-        """The ids of the unread rows of *kind*."""
-        return frozenset(row.id for row in self._rows if row.kind == kind and not row.read)
+    def unread_of_kind(self, *kinds: str) -> frozenset[str]:
+        """The ids of the unread rows of *kinds*."""
+        return frozenset(row.id for row in self._rows if row.kind in kinds and not row.read)
 
     def is_green(self, session_id: str) -> bool:
         return self.get(green_id(session_id)) is not None

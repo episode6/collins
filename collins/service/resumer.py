@@ -27,9 +27,15 @@ clients doing the same. So:
   So no `SessionRecord` is held: each look finds the session's live one again by
   its id.
 
-The plan stays in the state, saved after every step, until its last entry is
-settled. A service that stops or dies meanwhile leaves it to the next one, which
-goes on with what is still `pending`.
+**The person is told once the last entry is settled** (`_tell`): a row of the
+notification history for each thing that became of the sessions, which also runs
+the `notify_command` when no window is there, and always for the ones the loop guard
+left stopped (`ServiceCore._interrupted_notify`). Not of a session that was archived
+or is gone. One that turns out to have no sandbox after that is told of by itself.
+
+The plan stays in the state, saved after every step, until that is done. A service
+that stops or dies meanwhile leaves it to the next one, which goes on with what is
+still `pending`.
 
 GLib's timers and the thread are injected (`tests/test_resumer.py` has fakes).
 Nothing here can stop the service, a spawn or the stop sequence: what goes wrong is
@@ -46,7 +52,8 @@ from collections.abc import Callable
 
 from .. import crashresume
 from ..api.protocol import ALREADY_RUNNING_MSGID
-from ..crashresume import FAILED, PENDING, RESUMED, RUNNING, SKIPPED
+from ..crashresume import CRASH, FAILED, HELD, KILLED, PENDING, REBOOT, RESUMED, RUNNING, SKIPPED
+from ..i18n import N_
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +63,25 @@ LAUNCH_WAIT_S = 30.0  # how long the next launch waits for this one's CLI
 STAGGER_S = 3.0  # from one launch to the next, at the least
 RESUME_MAX = 20  # sessions of one plan, whichever start began it
 POLL_MS = 200
+
+# What the person is told (`_tell`), by the kind of the interruption where that
+# matters. No plurals: po/generate.py has none, so each counts in brackets.
+RESUMED_MSGIDS = {
+    REBOOT: N_("Sessions resumed after the machine restarted ({n}): {names}"),
+    CRASH: N_("Sessions resumed after the machine went down unexpectedly ({n}): {names}"),
+    KILLED: N_("Sessions resumed after their processes were killed ({n}): {names}"),
+}
+STOPPED_MSGIDS = {  # with the setting off
+    REBOOT: N_("Sessions stopped when the machine restarted ({n}): {names}"),
+    CRASH: N_("Sessions stopped when the machine went down unexpectedly ({n}): {names}"),
+    KILLED: N_("Sessions stopped when their processes were killed ({n}): {names}"),
+}
+HELD_MSGID = N_("Stopped again soon after an automatic resume, and left stopped ({n}): {names}")
+NOT_RESUMED_MSGID = N_("Not resumed automatically ({n}): {names}")
+# Why a session was skipped, of the reasons that `NOT_RESUMED_MSGID` is said for.
+NOT_RESUMED_WHYS = ("agent", "cap", "stale")
+NAMES_MAX = 3
+NAME_MAX = 40
 
 
 def _on_thread(work: Callable[[], object], landed: Callable[[object], None]) -> None:
@@ -112,6 +138,7 @@ class Resumer:
         self._handler = 0  # the store's `refreshed`, until its first scan is in
         self._facts: dict[str, crashresume.TranscriptFacts] | None = None
         self._over = False
+        self._stopped = False
 
     # -- its life ----------------------------------------------------------------
 
@@ -132,7 +159,7 @@ class Resumer:
     def stop(self) -> None:
         """The service is stopping: nothing more is started, and the plan stays
         in the state as it is."""
-        self._over = True
+        self._over = self._stopped = True
         self._cancel()
         self._forget_store()
 
@@ -211,6 +238,10 @@ class Resumer:
         count = Counter(self._said(entry) for entry in entries)
         summary = ", ".join(f"{n} {said}" for said, n in count.items()) or "nothing to resume"
         log.warning("interruption (%s): done: %s", self._plan["kind"], summary)
+        if not self._plan["told"]:
+            self._tell()
+            self._plan["told"] = True
+            self._save()
         try:
             self._core.state.set_interruption(self._core.app_id, None)
         except Exception as exc:
@@ -220,6 +251,45 @@ class Resumer:
     def _said(entry: dict) -> str:
         why = entry.get("why")
         return f"{entry['state']} ({why})" if why else entry["state"]
+
+    # -- telling the person ------------------------------------------------------------
+
+    def _tell(self) -> None:
+        """A row for each thing that became of the plan's sessions, or none."""
+        kind = self._plan["kind"]
+        resumed, stopped, held, left_out = [], [], [], []
+        for entry in self._plan["entries"]:
+            state, why = entry["state"], entry.get("why")
+            if state in (RESUMED, RUNNING):
+                resumed.append(entry)
+            elif state == HELD:
+                held.append(entry)
+            elif state == SKIPPED and why == "off":
+                stopped.append(entry)
+            elif state == FAILED or why in NOT_RESUMED_WHYS:
+                left_out.append(entry)
+        self._say(RESUMED_MSGIDS[kind], resumed)
+        self._say(STOPPED_MSGIDS[kind], stopped)
+        self._say(HELD_MSGID, held, always=True)
+        self._say(NOT_RESUMED_MSGID, left_out)
+
+    def _say(self, msgid: str, entries: list[dict], always: bool = False) -> None:
+        if not entries:
+            return
+        try:
+            names = ", ".join(self._name(entry["session"]) for entry in entries[:NAMES_MAX])
+            if len(entries) > NAMES_MAX:
+                names += ", …"
+            self._core._interrupted_notify(msgid, {"n": len(entries), "names": names}, always=always)
+        except Exception:
+            log.exception("the person could not be told of the interrupted sessions")
+
+    def _name(self, session_id: str) -> str:
+        """What the sidebar calls the session, on one line and cut short."""
+        store = self._core.store
+        session = store.get_session(session_id)
+        name = store.display_name(session) if session is not None else ""
+        return " ".join(name.split())[:NAME_MAX].rstrip() or session_id[:8]
 
     # -- what needs no launch --------------------------------------------------------
 
@@ -439,14 +509,18 @@ class Resumer:
 
     def _no_box(self, entry: dict, record) -> None:
         """No sandbox could be made for it, and the pty of *record* was ended
-        (`require_box`), perhaps long after its launch. Nothing of the session's
+        (`require_box`), perhaps long after its launch, when the person was told
+        that it was resumed: then they are told again. Nothing of the session's
         when a client has replaced that pty since."""
         if self._live(entry["session"]) not in (None, record):
             return
         log.warning("session %s: no sandbox could be made, so it was ended", entry["session"])
+        told = self._plan["told"] and entry["state"] == RESUMED
+        self._set(entry, FAILED, "no-box")
         if not self._over:
-            self._set(entry, FAILED, "no-box")
             self._save()
+        if told and not self._stopped:
+            self._say(NOT_RESUMED_MSGID, [entry])
 
     def _watch(self, entry: dict) -> None:
         """Until this one's CLI is up, or it failed, or it has had its time; and

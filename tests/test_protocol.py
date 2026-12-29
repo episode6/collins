@@ -356,6 +356,7 @@ def test_post_kinds_are_the_notifications_a_client_has_to_make():
 
     own = {
         notifycenter.KIND_FINISHED, notifycenter.KIND_ARCHIVED_RUNNING, notifycenter.KIND_WEB,
+        notifycenter.KIND_INTERRUPTED,
     }
     assert p.POST_KINDS == notifycenter.KINDS - own
 

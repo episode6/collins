@@ -6599,6 +6599,20 @@ def test_archived_sessions_that_run_are_told_of_once(away):
     assert _archived_rows(away) == []
 
 
+@pytest.mark.parametrize("always", [False, True])
+def test_interrupted_sessions_are_told_of_as_the_web_interface_tells(away, monkeypatch, always):
+    ran = []
+    monkeypatch.setattr(
+        away.core.notifications, "sink", lambda *args, **kwargs: ran.append((args, kwargs))
+    )
+    away.core._interrupted_notify("Not resumed ({n}): {names}", {"n": 1, "names": "a"}, always=always)
+    (row,) = away.core.notifications.center.rows()
+    assert (row.kind, row.session_id, row.title) == ("interrupted", "", "Collins")
+    assert row.body == "Not resumed (1): a"
+    assert (row.msgid, row.args, row.read) == ("Not resumed ({n}): {names}", {"n": 1, "names": "a"}, False)
+    assert ran == [(("interrupted", "", "Collins", "", "Not resumed (1): a"), {"always": always})]
+
+
 def test_with_none_the_look_is_made_and_nothing_is_said(away, app_state):
     pty = away.run(away.ids["alpha1"])
     away.core.note_archived_running()

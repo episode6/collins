@@ -813,17 +813,25 @@ def test_update_delivery_is_a_card_in_collins_and_the_desktop_away():
     assert notifycenter.without_cards(in_collins) == {DELIVER_DESKTOP, DELIVER_SOUND, DELIVER_ROW}
 
 
-def test_web_is_delivered_as_a_message_is():
+SERVICE_WORDS = (notifycenter.KIND_WEB, notifycenter.KIND_INTERRUPTED)
+
+
+@pytest.mark.parametrize("kind", SERVICE_WORDS)
+def test_the_services_own_words_are_delivered_as_a_message_is(kind):
+    assert kind in notifycenter.SERVICE_WORDS
     for focus in (FOCUS_SELECTED, FOCUS_ELSEWHERE, FOCUS_UNFOCUSED):
-        assert delivery(notifycenter.KIND_WEB, focus) == delivery(KIND_MESSAGE, focus)
+        assert delivery(kind, focus) == delivery(KIND_MESSAGE, focus)
 
 
-def test_web_rows_are_kept_and_never_share_one():
+@pytest.mark.parametrize("kind", SERVICE_WORDS)
+def test_rows_of_the_services_own_words_are_kept_and_never_share_one(kind):
     c, _calls = center()
-    rows = [c.post(c.make(notifycenter.KIND_WEB, "", "Web interface", "", text)) for text in ("a", "b")]
-    assert c.unread_of_kind(notifycenter.KIND_WEB) == {row.id for row in rows}
-    assert c.unread_of_kind(KIND_MESSAGE) == frozenset()
-    assert [r["kind"] for r in clean_records(c.to_records(), now=NOW + 60)] == [notifycenter.KIND_WEB] * 2
+    rows = [c.post(c.make(kind, "", "Collins", "", text)) for text in ("a", "b")]
+    c.post(c.make(KIND_MESSAGE, "s1", "t", "p", "not one"))
+    ids = {row.id for row in rows}
+    assert len(ids) == 2 and c.unread_of_kind(kind) == c.unread_of_kind(*SERVICE_WORDS) == ids
+    assert ids.isdisjoint(c.unread_of_kind(KIND_MESSAGE))
+    assert [r["kind"] for r in clean_records(c.to_records(), now=NOW + 60)][-2:] == [kind] * 2
 
 
 def test_archived_sessions_that_run_are_delivered_as_an_update_is():
