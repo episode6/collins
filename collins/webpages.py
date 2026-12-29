@@ -6,10 +6,11 @@ function from a plain dict and a language to the text of a page.
 Everything put into a page goes through `_h` (escaped, quotes too) or is markup
 written here, and the response headers (`service/web.py`) allow no inline style
 and no inline script: what a page looks like is `CSS`, served as one file, and
-the one script is `NEW_SESSION_JS`, for the New session form: its effort list, and
-saving it as a draft while it is written. It
-has no text of its own (each is in an attribute the page has, translated), and
-the page works without it. The strings are the app's own catalogue's, in the
+there are two scripts: `NEW_SESSION_JS`, for the New session form (its effort list, and
+saving it as a draft while it is written), and `OPENED_JS`, which says that a link
+to Claude was followed. Neither
+has text of its own (each is in an attribute the page has, translated), and
+the page works without them. The strings are the app's own catalogue's, in the
 language the browser asks for (`language_for`).
 
 GTK-free, and no `gi` at all.
@@ -421,6 +422,37 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 """
 
+OPENED_JS = """\
+"use strict";
+// A link to Claude leaves these pages, so the server is told that the session was
+// opened: it is read then, as in Collins' own window. The link never waits for it.
+const opened = async (link) => {
+  try {
+    const reply = await fetch(link.dataset.opened, {
+      method: "POST",
+      body: new URLSearchParams({ csrf: link.dataset.csrf }),
+      credentials: "same-origin",
+      redirect: "manual",
+      keepalive: true, // the page may be gone before it is sent
+    });
+    if (!reply.ok) return;
+  } catch (_) {
+    return; // it stays unread, here as there
+  }
+  const place = link.closest(".item") || document;
+  if (place !== document) place.classList.remove("unseen");
+  for (const chip of place.querySelectorAll(".chip.unread")) chip.remove();
+};
+const follow = (event) => {
+  if (event.type === "auxclick" && event.button !== 1) return; // the middle one opens it too
+  const link = event.target.closest("a[data-opened]");
+  if (link) opened(link);
+};
+document.addEventListener("click", follow);
+document.addEventListener("auxclick", follow);
+"""
+OPENED_SCRIPT = '<script src="/static/opened.js" defer></script>\n'
+
 
 def language_for(accept: str | None) -> str:
     """The first language of an `Accept-Language` header that the app has, as
@@ -774,7 +806,7 @@ def _action(lang: str, session: dict, csrf: str) -> str:
     """What can be done with a session: its link, or Resume, or nothing."""
     if session["link"]:
         return (
-            f'<a class="row" href="{_h(session["link"])}"{AWAY}>'
+            f'<a class="row" href="{_h(session["link"])}"{AWAY}{_tells(session["id"], csrf)}>'
             f"{_t(lang, N_('Open in Claude'))}</a>"
         )
     if session["resumable"]:
@@ -786,6 +818,13 @@ def _action(lang: str, session: dict, csrf: str) -> str:
 AWAY = ' target="_blank" rel="noopener noreferrer"'
 
 
+def _tells(session_id: str, csrf: str) -> str:
+    """What a link to Claude has for `OPENED_JS`; "" for a session with no page yet."""
+    if not session_id:
+        return ""
+    return f' data-opened="/s/{quote(session_id, safe="")}/opened" data-csrf="{_h(csrf)}"'
+
+
 def _item(
     href: str,
     name: str,
@@ -795,19 +834,20 @@ def _item(
     icon: str = "",
     look: str = "",
     mark: str = "",
+    tells: str = "",
 ) -> str:
-    """A row of a list; all of it is markup but *href*. *icon* is the picture
-    before its text, *mark* the one beside its name, and *look* how its card is
-    drawn (`_look`)."""
+    """A row of a list; all of it is markup but *href*. *tells* is `_tells`' for its
+    link, *icon* the picture before its text, *mark* the one beside its name, and
+    *look* how its card is drawn (`_look`)."""
     name = f'<span class="name">{name}</span>'
     if mark:
         name = f'<span class="titled">{mark}{name}</span>'
     row = f'<li class="item{f" {look}" if look else ""}">'
     text = f'{name}<span class="facts">{facts}</span>'
     if icon:
-        opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}>'
+        opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}{tells}>'
         return f'{row}{opened}{icon}<span>{text}</span></a>{action}</li>'
-    opened = f'<a class="open" href="{_h(href)}"{AWAY if away else ""}>'
+    opened = f'<a class="open" href="{_h(href)}"{AWAY if away else ""}{tells}>'
     return f"{row}{opened}{text}</a>{action}</li>"
 
 
@@ -838,7 +878,8 @@ def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
             action = _action(lang, session, csrf)
         title, facts = _h(session["title"]), _facts(lang, session)
         look, mark = _look(session), _session_mark(lang, session)
-        items.append(_item(link or own, title, facts, action, bool(link), look=look, mark=mark))
+        tells = _tells(session["id"], csrf) if link else ""
+        items.append(_item(link or own, title, facts, action, bool(link), look=look, mark=mark, tells=tells))
     return _list(items)
 
 
@@ -1093,6 +1134,8 @@ def render_group(model: dict, lang: str) -> str:
         where = _t(lang, N_("Page {page} of {pages}"), page=page, pages=pages)
         parts.append(f'<nav class="pages"><span>{newer}</span>{where}<span>{older}</span></nav>')
     script = '<script src="/static/newsession.js" defer></script>\n' if form is not None else ""
+    if any(session["link"] for session in model["sessions"]):
+        script += OPENED_SCRIPT
     back = _back("/", _t(lang, N_("Projects")))
     name = _group_name(lang, model)
     return _page_named(
@@ -1119,7 +1162,8 @@ def render_session(model: dict, lang: str) -> str:
     attachments = f'<a class="row quiet" href="{_h(attachments_path(session["id"]))}">'
     parts.append(f"{attachments}{_t(lang, ATTACHMENTS)}</a>")
     back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
-    return _page_named(lang, _h(session["title"]), "\n".join(parts), back)
+    script = OPENED_SCRIPT if session["link"] else ""
+    return _page_named(lang, _h(session["title"]), "\n".join(parts), back, script)
 
 
 # -- a session's attachments ------------------------------------------------------------
@@ -1202,7 +1246,7 @@ def render_launch(model: dict, lang: str) -> str:
         parts.append(_notice(lang, model["text"]))
     elif state == "link":
         parts.append(_paragraph(lang, N_("Started.")))
-        parts.append(_action(lang, model, ""))
+        parts.append(_action(lang, {"id": model["session"], "link": model["link"]}, model["csrf"]))
     elif state == "running" and slow:
         parts.append(_paragraph(lang, N_("Started, but no Remote Control link yet")))
         if model["remote_control"] in NO_LINK:
@@ -1235,6 +1279,8 @@ def render_launch(model: dict, lang: str) -> str:
     group = model["group"]
     back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
     head = f'<meta http-equiv="refresh" content="{REFRESH_S}">\n' if looks else ""
+    if state == "link" and model["session"]:
+        head += OPENED_SCRIPT
     heading = N_("New chat") if group["kind"] == "chats" else N_("New session")
     if model["resumed"]:
         heading = N_("Resume session")

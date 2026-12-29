@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-28. Full change history: git log for this file.
+fork. Last modified: 2026-12-29. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -42,7 +42,7 @@ downloads of each version, see the
 - **Web interface.** The service can serve HTTPS pages to a
   phone on your private network: your projects and sessions as the sidebar
   lists them, each project wearing its own `project-icon.svg`, with a
-  project's running sessions each a tap away from the Claude app, and
+  project's running sessions each a tap away from the Claude app (which marks it as read), and
   the sidebar's barber pole on whatever is at work, its green or red line on
   a run that is unread or was interrupted, its gray text on whatever
   isn't running, and its pull request mark, with a link to each pull request

@@ -158,6 +158,7 @@ def of(name="alpha", kind="proj", last="1h ago", running=0, unread=0, busy=False
     return {"kind": kind, "name": name, "last": last, **facts}
 
 
+SCRIPTS = [{"src": f"/static/{name}.js", "defer": None} for name in ("newsession", "opened")]
 TAGS = {
     "html", "head", "meta", "title", "link", "body", "main", "h1", "nav", "a", "ul", "li", "span", "svg",
     "circle", "path", "img", "form", "input", "button", "p", "blockquote", "h2", "label", "textarea",
@@ -199,7 +200,7 @@ def test_somebody_elses_text_is_text(text):
         page = Page(html)
         assert {tag for tag, _attrs in page.tags} <= TAGS, which
         scripts = [attrs for tag, attrs in page.tags if tag == "script"]
-        assert scripts in ([], [{"src": "/static/newsession.js", "defer": None}]), which
+        assert all(one in SCRIPTS for one in scripts) and len(scripts) <= len(SCRIPTS), which
         assert page.all("meta", "http-equiv") == []
         assert not any(name.startswith("on") or name == "style" for _t, attrs in page.tags for name in attrs)
         assert page.text.replace("\ufffd", "\x00").count(shown) >= 1, (which, page.text)
@@ -415,7 +416,10 @@ def test_the_link_or_resume_or_nothing(render, model):
 
     away, resumes, text = shown(running=True, link=LINK, resumable=False)
     kind = "open" if model else "row"  # the whole row of a list
-    assert away == [{"class": kind, "href": LINK, "target": "_blank", "rel": "noopener noreferrer"}]
+    tells = {"data-opened": f"/s/{ID}/opened", "data-csrf": "ab"}  # `OPENED_JS`'
+    assert away == [
+        {"class": kind, "href": LINK, "target": "_blank", "rel": "noopener noreferrer", **tells}
+    ]
     assert resumes == [] and "no Remote Control link" not in text
     assert ("Details" if model else "Open in Claude") in text
     away, resumes, text = shown(running=True, resumable=False)
@@ -441,7 +445,7 @@ def test_a_button_for_the_form_then_the_sessions_in_their_order(kind, name, new,
     html, page = shown(runs[0], session(), runs[1], button=True)
     links = page.all("a", "href")
     assert links == ["/", new, *links[2:4], LINK, f"/s/{ID}", f"/s/{ID}", f"/s/{ID}"]
-    assert DRAFT in links[2] and label in page.text and 'id="new"' not in html and "<script" not in html
+    assert DRAFT in links[2] and label in page.text and 'id="new"' not in html and "newsession.js" not in html
     assert re.findall("<h2>(.*?)</h2>", html) == ["Drafts", "Sessions"]
     html, page = shown(*runs, session(), button=True, page=2, pages=3)
     links = page.all("a", "href")
@@ -534,7 +538,9 @@ def test_every_language_has_the_pages(lang):
     ):
         assert html.startswith("<!DOCTYPE html>") and f'<html lang="{lang}">' in html
         assert "style=" not in html and "<style" not in html
-        assert html.count("<script") == html.count('<script src="/static/newsession.js" defer></script>') <= 1
+        ours = [html.count(f'<script src="{one["src"]}" defer></script>') for one in SCRIPTS]
+        assert html.count("<script") == sum(ours) and max(ours) <= 1
+        assert ours[1] == ("data-opened=" in html)
         assert re.findall(r"https?://[^/\"]+", html) in ([], ["https://claude.ai"])
         assert html.count("<h1>") == 1
 

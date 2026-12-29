@@ -855,6 +855,7 @@ def test_a_running_session_has_its_link(lists):
         lists.feed.store.get_session(session_id).jsonl_path.write_text(record)
     lists.run(one)
     href = 'href="https://claude.ai/code/session_0123456789ab" target="_blank" rel="noopener noreferrer"'
+    href += f' data-opened="/s/{one}/opened" data-csrf="{csrf(lists.cookie)}"'
     page = lists.get("/p/alpha").text
     assert page.count(href) == 1 and one + "/resume" not in page
     assert page.count(f'action="/s/{two}/resume"') == 1
@@ -866,6 +867,24 @@ def test_a_running_session_has_its_link(lists):
     refused = lists.post("/p/alpha/new")
     assert refused.status == 422 and 'id="new"' in refused.text
     assert "claude.ai" not in lists.get(f"/s/{two}").text and "claude.ai" not in lists.get("/").text
+
+
+def test_a_session_opened_in_claude_is_read(lists):
+    one, two = lists.stage(("first", "/w/alpha"), ("second", "/w/alpha"))
+    store, seen = lists.feed.store, []
+    lists.core.notifications = types.SimpleNamespace(session_seen=seen.append)
+    for session_id in (one, two):
+        store.set_unread(session_id, True)
+    # No GET does it, nor a page of somebody else's.
+    assert lists.get(f"/s/{one}/opened").status == 405
+    assert lists.get(f"/s/{one}/opened", form={"csrf": "0" * 32}).status == 403
+    assert lists.get(f"/s/{one}/opened", form={"csrf": csrf(lists.cookie)}, Origin="null").early == 403
+    assert lists.post(f"/s/{uuid.uuid4()}/opened").status == 404 and seen == []
+    assert store.get_item(one).unread
+    msg = lists.post(f"/s/{one}/opened")
+    assert (msg.status, msg.text) == (200, "{}")
+    assert not store.get_item(one).unread and store.get_item(two).unread and seen == [one]
+    assert lists.post(f"/s/{one}/opened").status == 200  # and again
 
 
 def test_a_post_that_starts_something_is_from_a_page_of_ours(lists):
@@ -1191,9 +1210,12 @@ def test_a_project_is_added(lists, tmp_path):
     assert location(lists.post("/projects/new", path=str(thing))) == "/p/a%20thing"  # and again
 
 
-def test_the_script_is_a_file_of_ours(lists):
-    msg = lists.get("/static/newsession.js")
-    assert msg.status == 200 and msg.text == webpages.NEW_SESSION_JS
+@pytest.mark.parametrize(
+    "name, script", [("newsession", webpages.NEW_SESSION_JS), ("opened", webpages.OPENED_JS)]
+)
+def test_a_script_is_a_file_of_ours(lists, name, script):
+    msg = lists.get(f"/static/{name}.js")
+    assert msg.status == 200 and msg.text == script
     assert msg.response.get_one("Content-Type") == "text/javascript; charset=utf-8"
 
 

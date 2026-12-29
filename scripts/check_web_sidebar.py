@@ -289,7 +289,7 @@ def script():
 
     yield from until(lambda: shown()[running][0] == LINK, 5)
     here = shown()
-    link = f'<a class="open" href="{LINK}" target="_blank" rel="noopener noreferrer">'
+    link = f'<a class="open" href="{LINK}" target="_blank" rel="noopener noreferrer" data-opened='
     page = phone.get("/p/alpha")[2].decode()
     card = re.search(rf'<li class="item(?! ended)[^"]*">{re.escape(link)}', page)
     check("the phone has its card", card and "ended" in page, page)
@@ -306,6 +306,18 @@ def script():
     page = phone.get(f"/s/{running}")[2].decode()
     check("which has its pull request", f'href="{PR["url"]}"' in page and "A PR" in page, page)
     check("and its own page has the link", f'href="{LINK}"' in page and "/resume" not in page, page)
+
+    yield 1000
+    tab = store.get_item(running)
+    apilink.current().call({"t": "store.flags", "session": running, "unread": True})
+    yield from until(lambda: tab.unread, 5)
+    page = phone.get("/p/alpha")[2].decode()
+    csrf = re.search(rf'data-opened="/s/{running}/opened" data-csrf="([0-9a-f]+)"', page)
+    check("a run nobody saw is unread on both", tab.unread and "chip unread" in page and csrf, page)
+    status = phone.post(f"/s/{running}/opened", {"csrf": csrf[1]}, page="/p/alpha")[0]
+    yield from until(lambda: not tab.unread, 5)
+    check("and read on both once the phone opened it in Claude", status == 200 and not tab.unread, status)
+    check("which its page says", "chip unread" not in phone.get("/p/alpha")[2].decode())
 
 
 SCRIPT = script()

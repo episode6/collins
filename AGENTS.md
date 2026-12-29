@@ -833,8 +833,9 @@ text in a draft of its own; and a record marked `web: true` (from the phone, sho
 no window yet) is kept as a copy, with a notification, when a client's `state.set`
 writes over it or removes it (`_req_state_set`). A window clears the mark by writing
 back what it opened, so the ordinary road makes no copy.
-`webpages.py` makes the pages (one script, `newsession.js`, which narrows the effort
-list to the model and saves the draft, and holds no text; everything works without it; no inline style;
+`webpages.py` makes the pages (two scripts, with no text in them: `newsession.js`, which narrows the effort
+list to the model and saves the draft, and `opened.js`, which POSTs `/s/<id>/opened` as a link to Claude is
+followed, so that the session is read (`ServiceCore.session_opened`); everything else works without them; no inline style;
 the browser's language through `i18n.translate`'s `lang`), `webstatus.py` the words of `web.status`' `problem` for
 Preferences, `collins-service --check` and `--web-pair`. Preferences' half is
 `websettings.WebRows` (the status, *Pair a phone*, the paired phones, the renewal;

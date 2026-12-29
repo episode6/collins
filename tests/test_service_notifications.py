@@ -118,6 +118,17 @@ def test_seen_reads_rows_everywhere(service):
     assert a.unread_count() == 0 and service.center.unread_count() == 0
 
 
+def test_a_session_read_on_the_services_word_is_read_everywhere(service):
+    link, mirror = connect(service)
+    mirror.post(mirror.make(KIND_MESSAGE, "s1", "t", "p", "one"))
+    mirror.post(mirror.make(KIND_MESSAGE, "s2", "t", "p", "two"))
+    service.session_seen("s1")
+    assert mirror.unread_count() == 1 and service.center.unread_count() == 1
+    told = [m for m in link.sent if m["t"] == "seen"]
+    service.session_seen("s1")  # with nothing left to read, nobody is told
+    assert [m for m in link.sent if m["t"] == "seen"] == told
+
+
 def test_mark_all_read_and_clear_and_remove(service):
     _link, mirror = connect(service)
     gone = mirror.post(mirror.make(KIND_MESSAGE, "s1", "t", "p", "gone"))

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-28. Full change history: git log for this file.
+fork. Last modified: 2026-12-29. Full change history: git log for this file.
 -->
 
 # Features
@@ -2418,7 +2418,8 @@ changed.
 
 **Open in Claude**, on the page of a running session that is under Remote Control, does
 what a tap on its row does: the session opens on claude.ai, or in the Claude app if
-the phone has it. Remote Control is Claude Code's: `/config` in Claude Code can turn
+the phone has it. Either marks the session as read, here and in every Collins window.
+Remote Control is Claude Code's: `/config` in Claude Code can turn
 it on for every session. The projects page has a line when your settings, or the
 machine's managed ones, switch it off; it has none when nothing sets it, since Claude
 Code's own default then decides and Collins cannot see it.

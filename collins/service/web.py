@@ -71,6 +71,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote
@@ -351,12 +352,14 @@ class WebFront:
             "/s/*/attachments": {"GET": self._attachments},
             "/s/*/attachments/*": {"GET": self._attachment},
             "/s/*/resume": {"POST": self._resume},
+            "/s/*/opened": {"POST": self._opened},
             "/launch/*": {"GET": self._launch},
             "/drafts/save": {"POST": self._save_draft},
             "/drafts/save-form": {"POST": self._save_draft_form},
             "/drafts/*/delete": {"GET": self._delete_page, "POST": self._delete_draft},
             "/projects/new": {"GET": self._project_page, "POST": self._add_project},
-            "/static/newsession.js": {"GET": self._script},
+            "/static/newsession.js": {"GET": partial(self._script, webpages.NEW_SESSION_JS)},
+            "/static/opened.js": {"GET": partial(self._script, webpages.OPENED_JS)},
             "/logout": {"POST": self._logout},
         }
         self._retry_source = 0
@@ -1134,6 +1137,17 @@ class WebFront:
     def _session(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
         self._show(msg, asked, webpages.render_session, self._session_of(asked))
 
+    def _opened(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        """The page's script says that a session's link to Claude was followed,
+        which leads away from here: the session is read (`ServiceCore.session_opened`)."""
+        if self._own_form(msg, asked) is None:
+            return
+        if self._session_of(asked) is None:
+            self._refuse(msg, 404)
+            return
+        self._core.session_opened(asked.name)
+        self._respond(msg, 200, JSON, "{}")
+
     # -- a session's attachments
 
     def _later(self, msg: Soup.ServerMessage, path: str, work: Callable, land: Callable[[Any], None]) -> None:
@@ -1397,8 +1411,8 @@ class WebFront:
     def _icon(self, msg: Soup.ServerMessage, png: bytes) -> None:
         self._respond(msg, 200, "image/png", png)
 
-    def _script(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
-        self._respond(msg, 200, "text/javascript; charset=utf-8", webpages.NEW_SESSION_JS)
+    def _script(self, script: str, msg: Soup.ServerMessage, _asked: _Asked) -> None:
+        self._respond(msg, 200, "text/javascript; charset=utf-8", script)
 
     # -- a response
 
