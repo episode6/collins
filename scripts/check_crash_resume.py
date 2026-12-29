@@ -13,12 +13,17 @@ machine's restart played by another ``COLLINS_BOOT_ID``.
 5. the service alone killed: the keeper has the session, and the next service
    takes it over;
 6. the service and the keeper stopped in order, no reboot: nothing comes back;
-7. with *Resume interrupted sessions* off, a crash starts nothing.
+7. with *Resume interrupted sessions* off, a crash starts nothing;
+8. with it at *Continue*, the ones that were at work are told to go on, once each:
+   also one that a client shows and nobody types into. Not one that was idle, one
+   that ends in the CLI's note on a lost task, nor one that somebody typed into
+   first; and one that starts no turn is said not to have been asked.
 
-After 3, 4 and 7 the notification history has the one row that says so.
+After 3, 4, 7 and 8 the notification history has the rows that say so.
 
 `claude` is a shim that draws the CLI's empty box and, at its first prompt,
-writes a transcript whose turn never ends. It says of itself which process it is
+writes a transcript whose turn never ends, or ends, or is a dialog's (`be deaf`).
+It says of itself which process it is
 and what it was started with, which is what "one CLI" is counted by. What a plan's
 entries come to otherwise is `tests/test_resumer.py`'s.
 
@@ -56,6 +61,7 @@ os.environ["CLI_LOG"] = f"{E2E}/cli.log"
 # just booted: short here (read beside the debug API alone).
 os.environ["COLLINS_RESUME_SETTLE_S"] = "0.5"
 os.environ["COLLINS_RESUME_STAGGER_S"] = "0.5"
+os.environ["COLLINS_RESUME_TAKEN_S"] = "4"
 os.environ.pop("COLLINS_KEEPER", None)  # a real one
 
 WORK = f"{E2E}/dev/alpha"
@@ -69,7 +75,7 @@ with open(STATE, "w", encoding="utf-8") as fh:
     json.dump({"settings": {"title_model": "none", "welcome_seen": True, "gh_welcome_dismissed": True}}, fh)
 
 _SHIM = r'''#!/usr/bin/env python3
-import json, os, pathlib, re, sys, time, tty
+import datetime, json, os, pathlib, re, sys, time, tty
 args = sys.argv[1:]
 if "--help" in args:
     print("  --session-id <uuid>")
@@ -89,12 +95,14 @@ sid = args[args.index(flag) + 1]
 here = os.getcwd()
 folder = pathlib.Path(os.environ["COLLINS_PROJECTS_DIR"]) / re.sub(r"[^A-Za-z0-9]", "-", here)
 
-def line(kind, second, **more):
+def line(kind, **more):
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     return json.dumps({
-        "type": kind, "sessionId": sid, "cwd": here, "isSidechain": False,
-        "timestamp": "2027-01-02T10:00:%02d.000Z" % second, **more,
+        "type": kind, "sessionId": sid, "cwd": here, "isSidechain": False, "timestamp": now, **more,
     }) + "\n"
 
+transcript = folder / (sid + ".jsonl")
+deaf = transcript.exists() and "be deaf" in transcript.read_text(encoding="utf-8")
 # The empty box: the glyph and a no-break space, at the start of a row.
 sys.stdout.write("\r\x1b[K\u276f\u00a0")
 sys.stdout.flush()
@@ -105,15 +113,22 @@ while True:
         time.sleep(3600)
     say({"said": "typed", "what": got.decode("utf-8", "replace")})
     buf += got
-    if b"\x1b[201~" in buf:
+    if b"\x1b[201~" in buf and not deaf:
+        text = buf.partition(b"\x1b[200~")[2].partition(b"\x1b[201~")[0].decode("utf-8", "replace")
         buf = b""
         # A turn that never ends: the prompt and a command that runs on.
         folder.mkdir(parents=True, exist_ok=True)
         use = {"type": "tool_use", "id": "toolu_01", "name": "Bash", "input": {"command": "make"}}
-        with open(folder / (sid + ".jsonl"), "a", encoding="utf-8") as fh:
-            fh.write(line("user", 1, turnOrigin="human", message={"role": "user", "content": "build it"}))
-            fh.write(line("assistant", 2, message={"role": "assistant", "model": "m", "content": [use]}))
-        sys.stdout.write("\r\nworking\r\n")
+        over = text in ("finish it", "leave a task")
+        with open(transcript, "a", encoding="utf-8") as fh:
+            fh.write(line("user", turnOrigin="human", message={"role": "user", "content": text}))
+            fh.write(line("assistant", message={"role": "assistant", "model": "m", "content": [use]}))
+            if over:
+                fh.write(line("system", subtype="turn_duration", durationMs=5))
+            if text == "leave a task":
+                note = {"role": "user", "content": "<task-notification>make was stopped</task-notification>"}
+                fh.write(line("user", origin={"kind": "task-notification"}, message=note))
+        sys.stdout.write("\r\ndone\r\n" if over else "\x1b]9;4;3;\x07\r\nworking\r\n")
         sys.stdout.flush()
 '''
 with open(SHIM, "w", encoding="utf-8") as fh:
@@ -254,17 +269,42 @@ def crash() -> None:
     until(lambda: not any(alive(said["pid"]) for said in told()))
 
 
-def start_session() -> str:
-    """A new session with a turn under way: its id, once its row has it."""
+def start_session(prompt: str = "build it") -> str:
+    """A new session that was told *prompt*, a turn under way for all but the
+    shim's own words: its id, once its row has it."""
     known = {row.get("session") for row in rows().values()}
     message = {"t": "spawn", "kind": "agent", "cwd": WORK, "cols": 97, "rows": 31}
     pty = link.call(message)["pty"]
     ready = {"t": "debug.session.call", "pty": pty, "name": "takes_prompt"}
     until(lambda: link.call(ready)["value"])
-    link.call({"t": "prompt", "pty": pty, "text": "build it", "focus": False})
+    link.call({"t": "prompt", "pty": pty, "text": prompt, "focus": False})
     until(lambda: rows().get(str(pty), {}).get("session") and rows()[str(pty)].get("cli"))
     session = rows().get(str(pty), {}).get("session") or ""
     return session if session not in known else ""
+
+
+# What a window writes with nobody at it: the focus, the pointer, the theme.
+REPORTS = ("\x1b[I", "\x1b[<35;10;5M", "\x1b[?997;1n", "\x1b[O")
+
+
+def typed_into(session: str) -> str:
+    """What the CLI that runs on the session has been typed, without the reports
+    a window makes by itself."""
+    [cli] = clis(session) or [{"pid": 0}]
+    said = "".join(said["what"] for said in told("typed") if said["pid"] == cli["pid"])
+    for report in REPORTS:
+        said = said.replace(report, "")
+    return said
+
+
+def reopen(session: str):
+    """The session resumed by a client, as a window's tab does it: the client,
+    and the pty it shows."""
+    client = link.pty_client(lambda *_frame: None, lambda _event: None)
+    message = {"t": "spawn", "kind": "agent", "cwd": WORK, "session": session, "cols": 97, "rows": 31}
+    pty = client.request(message)["pty"]
+    until(lambda: clis(session))
+    return client, pty
 
 
 def settled() -> bool:
@@ -280,7 +320,7 @@ def out_of_time(*_args) -> None:
 
 
 signal.signal(signal.SIGALRM, out_of_time)
-signal.alarm(110)
+signal.alarm(170)
 
 try:
     # 1. a session at work
@@ -368,6 +408,49 @@ try:
     off = "Sessions stopped when the machine went down unexpectedly (1): build it"
     check("which is all there is to tell of since", news()[2:] == [("Collins", "", off, False)], news())
     check("nor stamped", four not in on_disk().get("auto_resumed", {}), on_disk().get("auto_resumed"))
+
+    # 8. told to go on
+    link.call({**entry, "value": "continue"})
+    prompts = ("build it", "finish it", "leave a task", "be deaf", "build that", "build more")
+    asked, idle, lost, deaf, touched, seen = six = [start_session(prompt) for prompt in prompts]
+    check("six sessions run", all(six) and all(len(clis(each)) == 1 for each in six), rows())
+    crash()
+    os.environ["COLLINS_RESUME_SETTLE_S"] = "5"  # two are a client's before their turn comes
+    boot("boot-5")
+    theirs, their_pty = reopen(touched)
+    theirs.send_input(their_pty, b"h")
+    until(lambda: typed_into(touched) == "h")
+    window, its_pty = reopen(seen)
+    check("a client has two of them before their turn", all(e["state"] == "pending" for e in plan()["entries"]))
+    began = time.time()
+    size = 90
+    while plan() is not None and time.time() - began < 40:
+        for report in REPORTS:
+            window.send_input(its_pty, report.encode())
+        size = 180 - size
+        window.send_event({"t": "resize", "pty": its_pty, "cols": size, "rows": 31})
+        e2e_service.settle(200)
+    check("the plan is worked through", settled(), plan())
+    for name, session in (("one that was at work", asked), ("one that a client shows", seen)):
+        said = typed_into(session)
+        begins = "\x1b[200~[Collins] This session was interrupted: the machine went down without warning"
+        whole = said.startswith(begins) and said.endswith("pick up where you left off.\x1b[201~\r")
+        check(f"{name} is told to go on, once", whole and said.count("[Collins]") == 1, repr(said))
+    for name, session in (("one that was idle", idle), ("one that ends in the note on a lost task", lost)):
+        check(f"{name} is told nothing", len(clis(session)) == 1 and typed_into(session) == "", typed_into(session))
+    check("nor is one that somebody typed into", typed_into(touched) == "h", repr(typed_into(touched)))
+    check("one that takes no notice is told once", typed_into(deaf).count("[Collins]") == 1, typed_into(deaf))
+    check(
+        "the person is told who was asked, and who was not",
+        [body for _title, _session, body, _read in news()[3:]] == [
+            "Sessions resumed after the machine went down unexpectedly (4): be deaf, build it, leave a task, …",
+            "Asked to go on where they left off (2): build more, build it",
+            "Resumed, but not asked to go on (2): build that, be deaf",
+        ],
+        news()[3:],
+    )
+    stamps = on_disk().get("auto_resumed", {})
+    check("a message is stamped as a launch is", seen in stamps and touched not in stamps, stamps)
 finally:
     signal.alarm(0)
     drop_link()

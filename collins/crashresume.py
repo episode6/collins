@@ -57,6 +57,7 @@ import logging
 import math
 import os
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -80,7 +81,7 @@ KEEPER_NONE = "none"  # none is attached
 
 # The setting, and what a start does with the sessions an interruption took:
 # nothing, resume them, or resume them and tell those that were working to go on
-# (`continue`, which resumes alone until the messages are built).
+# (`message`).
 SETTING = "resume_interrupted_sessions"
 OFF = "off"
 REOPEN = "reopen"
@@ -95,6 +96,8 @@ PLAN_MAX = 64
 AUTO_RESUMED_MAX = 256
 # How old a plan left unfinished may be for anything of it to be started or sent.
 PLAN_STALE_S = 3600
+# A session whose transcript ends longer ago than this is resumed and told nothing.
+CONTINUE_MAX_AGE_S = 24 * 3600
 
 # A plan's entries: their states, and why one is in the two that say so.
 PENDING = "pending"
@@ -110,9 +113,18 @@ WHYS: Mapping[str, tuple[str, ...]] = {
     # "unsaved": its loop guard stamp could not be written, so it was not started.
     FAILED: ("refused", "no-cli", "no-box", "exited", "unsaved"),
 }
-# An entry's message, once it is owed one, and why one was not sent.
-MESSAGES = ("due", "sent", "unsent")
-MESSAGE_WHYS = ("ended", "no-box", "somebody", "not-ready", "not-taken")
+# An entry's message, once it is owed one. `SENT` is on the disk before a word is
+# typed, so it says that the message may have been: it is never typed again.
+DUE = "due"
+SENT = "sent"
+UNSENT = "unsent"
+MESSAGES = (DUE, SENT, UNSENT)
+# And why one was not sent. "not-taken": it was typed, and no turn began. "unsaved":
+# `SENT` could not be written. "restarted": owed by an earlier start. "setting": no
+# longer `continue`. "held": the loop guard's, for one that somebody else started.
+MESSAGE_WHYS = (
+    "ended", "no-box", "somebody", "not-ready", "not-taken", "unsaved", "restarted", "setting", "held",
+)
 
 _UUID_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 _BOOT_MAX = 64
@@ -262,7 +274,14 @@ def new_plan(kind: str, entries: list[dict], prev: Mapping, now: float, left: Ma
         "last_up": prev.get("started") or 0,
         "entries": _capped([*entries, *waiting]),
         "told": False,
+        "told_messages": False,
     }
+
+
+def too_soon(stamp: float | None, now: float) -> bool:
+    """Whether Collins acted on the session by itself so recently (*stamp*, None
+    for never) that it does not again."""
+    return stamp is not None and abs(now - stamp) < LOOP_WINDOW_S
 
 
 def guard(entries: Iterable[Mapping], auto_resumed: Mapping[str, float], now: float) -> list[dict]:
@@ -273,8 +292,7 @@ def guard(entries: Iterable[Mapping], auto_resumed: Mapping[str, float], now: fl
     out = []
     for entry in entries:
         entry = dict(entry)
-        stamp = auto_resumed.get(entry["session"])
-        if entry["state"] == PENDING and stamp is not None and abs(now - stamp) < LOOP_WINDOW_S:
+        if entry["state"] == PENDING and too_soon(auto_resumed.get(entry["session"]), now):
             entry["state"] = HELD
         out.append(entry)
     return out
@@ -328,6 +346,7 @@ def clean_plan(raw: object) -> dict | None:
         "last_up": raw["last_up"],
         "entries": list(entries.values()),
         "told": raw.get("told") is True,
+        "told_messages": raw.get("told_messages") is True,
     }
 
 
@@ -385,6 +404,8 @@ _LINE_MAX = 16 * 1024 * 1024
 _INTERRUPTED = "[Request interrupted by user"
 _SYNTHETIC = "<synthetic>"
 _TURN_ORIGINS = ("human", "task_notification")
+# How much a transcript may have grown for what was added to be read.
+TAIL_MAX = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -419,6 +440,31 @@ def transcript_facts(path: str | os.PathLike | None, size: int | None) -> Transc
     except OSError:
         return None
     return TranscriptFacts(working=working, last_at=last_at)
+
+
+def added(path: str | os.PathLike, size: int) -> tuple[int, bool]:
+    """What was written to the transcript past its first *size* bytes: its length
+    now, and whether somebody had the session since. A CLI that resumes it with
+    nothing said to it writes no word of a conversation but the note on a task it
+    lost; whatever else is one, more than `TAIL_MAX`, and a file that can't be
+    read count as somebody."""
+    try:
+        with open(path, "rb") as fh:
+            length = os.fstat(fh.fileno()).st_size
+            if length - size > TAIL_MAX:
+                return length, True
+            fh.seek(size)
+            return length, any(_is_somebodys(record) for record in _records(fh, length - size))
+    except OSError:
+        return 0, True
+
+
+def _is_somebodys(record: Mapping) -> bool:
+    if record.get("isSidechain") is True or record.get("type") not in ("user", "assistant"):
+        return False
+    origin = record.get("origin")
+    lost_task = isinstance(origin, dict) and origin.get("kind") == "task-notification"
+    return record["type"] == "assistant" or not lost_task or "turnOrigin" in record
 
 
 def _records(fh, size: int) -> Iterable[dict]:
@@ -480,3 +526,42 @@ def _epoch(value: object) -> float | None:
         return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
     except (ValueError, OverflowError, OSError):
         return None
+
+
+# ---- the message ----------------------------------------------------------------------
+
+_WHAT = {
+    REBOOT: "the machine was shut down or restarted",
+    CRASH: "the machine went down without warning (a crash, a reset or a power loss)",
+    KILLED: "the processes that ran it were killed",
+}
+_MESSAGE = """\
+[Collins] This session was interrupted: {what}. Collins restarted it by itself, and this \
+message was typed by Collins, not by a person. The last thing recorded in this conversation \
+is from {last}; it is now {now}.
+
+What that means:
+- Everything this session had running was stopped: commands and watchers started in the \
+background, dev servers, emulators, and anything it was waiting for. If Claude Code noted \
+above that a background task did not finish, that is one of them; a background agent among \
+them can be resumed the way its note says. Files under /tmp may be gone too.
+- The last moments before the interruption may be missing from this conversation. A command \
+may have finished, or a tool call may have been made, without being recorded here.
+- So look at the real state first (git status and log, the pull request and its checks, \
+anything that was deployed, published or sent), and do not repeat an action that already \
+happened.
+- A login may need the person: if gh or another tool says it is not logged in, stop and say \
+so; do not work around it.
+
+Then pick up where you left off."""
+
+
+def message(kind: str, facts: TranscriptFacts, now: float) -> str:
+    """What a session that was at work is told once it runs again. Read by the
+    model, so in English and never translated. It says what happened and what to
+    look at first, and puts no limit on what the agent does next."""
+    return _MESSAGE.format(what=_WHAT[kind], last=_when(facts.last_at), now=_when(now))
+
+
+def _when(moment: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(moment))

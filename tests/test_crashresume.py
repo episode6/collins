@@ -6,6 +6,7 @@ doing (§3.8)."""
 
 import itertools
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -179,6 +180,7 @@ def test_a_plan_says_when_the_last_run_was_up_and_down():
     assert crashresume.new_plan("reboot", entries, run(stopped=NOW - 60), NOW) == {
         "kind": "reboot", "found": NOW, "down": NOW - 60, "last_up": NOW - 500, "entries": entries,
         "told": False,
+        "told_messages": False,
     }
     assert crashresume.new_plan("crash", entries, run(), NOW)["down"] == 0
 
@@ -221,7 +223,7 @@ def test_the_guard_holds_a_session_resumed_by_itself_within_the_window():
 def plan(**more):
     entries = [{"session": sid(1), "state": "pending", "size": 10}]
     when = {"found": NOW, "down": 0, "last_up": NOW - 9}
-    return {"kind": "crash", **when, "entries": entries, "told": False, **more}
+    return {"kind": "crash", **when, "entries": entries, "told": False, "told_messages": False, **more}
 
 
 def test_a_good_plan_is_cleaned_to_itself():
@@ -234,7 +236,7 @@ def test_a_good_plan_is_cleaned_to_itself():
         {"session": sid(6), "state": "failed", "why": "no-box"},
         {"session": sid(7), "state": "resumed", "message": "unsent", "message_why": "not-taken"},
     ]
-    whole = plan(entries=entries, told=True)
+    whole = plan(entries=entries, told=True, told_messages=True)
     assert crashresume.clean_plan(whole) == whole
     # What the module makes itself is a plan the module reads.
     entries = crashresume.candidates({1: agent(sid(1))}, [], none_there)
@@ -407,3 +409,87 @@ def test_a_summary_opens_nothing_even_when_it_says_a_person_wrote_it(tmp_path):
     path = tmp_path / "t.jsonl"
     path.write_text(json.dumps(line))
     assert not crashresume.transcript_facts(path, path.stat().st_size).working
+
+
+# -- what was written since ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line, somebodys", [
+    ('{"type": "user", "origin": {"kind": "task-notification"}}', False),
+    ('{"type": "user", "origin": {"kind": "task-notification"}, "turnOrigin": "task_notification"}', True),
+    ('{"type": "user", "origin": "task-notification"}', True),
+    ('{"type": "user"}', True),
+    ('{"type": "user", "isMeta": true}', True),
+    ('{"type": "user", "isSidechain": true}', False),
+    ('{"type": "assistant"}', True),
+    ('{"type": "assistant", "origin": {"kind": "task-notification"}}', True),
+    ('{"type": "assistant", "isSidechain": true}', False),
+    ('{"type": "system"}', False),
+    ('{"type": ["user"]}', False),
+    ('{"type": "user"', False),
+    ("[1]", False),
+    ("", False),
+])
+def test_what_was_added_to_a_transcript(tmp_path, line, somebodys):
+    """Whose it is; what was there before says nothing, its cut-off last line
+    included."""
+    path = tmp_path / "t.jsonl"
+    before = '{"type": "assistant"}\n{"type": "us'
+    path.write_text(before + line + "\n")
+    assert crashresume.added(path, len(before)) == (path.stat().st_size, somebodys)
+
+
+def test_too_much_added_or_none_to_read_is_somebodys(tmp_path):
+    path = tmp_path / "t.jsonl"
+    line = "{}" + " " * 1021 + "\n"  # 1 KiB
+    path.write_text(line * (crashresume.TAIL_MAX // 1024))
+    assert crashresume.added(path, 0) == (crashresume.TAIL_MAX, False)
+    assert crashresume.added(path, crashresume.TAIL_MAX) == (crashresume.TAIL_MAX, False)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write("\n")
+    assert crashresume.added(path, 0) == (crashresume.TAIL_MAX + 1, True)
+    assert crashresume.added(tmp_path / "none.jsonl", 0) == (0, True)
+
+
+# -- the message ----------------------------------------------------------------------------
+
+
+MESSAGE = """\
+[Collins] This session was interrupted: {what}. Collins restarted it by itself, and this message was typed \
+by Collins, not by a person. The last thing recorded in this conversation is from 2027-01-02 05:04 EST; \
+it is now 2027-01-02 07:30 EST.
+
+What that means:
+- Everything this session had running was stopped: commands and watchers started in the background, dev \
+servers, emulators, and anything it was waiting for. If Claude Code noted above that a background task did \
+not finish, that is one of them; a background agent among them can be resumed the way its note says. Files \
+under /tmp may be gone too.
+- The last moments before the interruption may be missing from this conversation. A command may have \
+finished, or a tool call may have been made, without being recorded here.
+- So look at the real state first (git status and log, the pull request and its checks, anything that was \
+deployed, published or sent), and do not repeat an action that already happened.
+- A login may need the person: if gh or another tool says it is not logged in, stop and say so; do not work \
+around it.
+
+Then pick up where you left off."""
+
+
+@pytest.mark.parametrize("kind, what", [
+    ("reboot", "the machine was shut down or restarted"),
+    ("crash", "the machine went down without warning (a crash, a reset or a power loss)"),
+    ("killed", "the processes that ran it were killed"),
+])
+def test_the_message_whole(monkeypatch, kind, what):
+    """Reviewed text (~/specs/collins/resume-after-crash.md §3.8.1): it is
+    typed into agents with nobody watching."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        facts = crashresume.TranscriptFacts(working=True, last_at=1798884240.5)
+        said = crashresume.message(kind, facts, 1798893000.0)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert said == MESSAGE.replace("{what}", what)
+    # Typed as one paste: no key among it, and nothing the paste's cleaning takes out.
+    assert all(char.isprintable() or char == "\n" for char in said)
