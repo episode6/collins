@@ -434,6 +434,11 @@ class ServiceNotifications:
             return self._seen(message, client)
         return protocol.refuse(message.id, protocol.ERROR_UNKNOWN, "{type}: not served here", {"type": kind})
 
+    def session_seen(self, session_id: str) -> None:
+        """A session's rows read by the service's own word, not a client's."""
+        if self.center.mark_session_read(session_id):
+            self._broadcast({"t": "seen", "session": session_id})
+
     def _seen(self, message: protocol.Message, client) -> dict:
         """Rows read: by id, by session, or all; the other subscribers hear
         it as a `seen` event (each row's `notify` says so too)."""

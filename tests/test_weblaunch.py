@@ -20,7 +20,7 @@ from collins.models import CHATS_GROUP
 from collins.providers import ClaudeProvider
 from collins.remotelink import LinkCache
 from collins.service import startsession, webdrafts, weblaunch
-from collins.service.core import HELD_BY_KEEPER_MSGID
+from collins.service.core import HELD_BY_KEEPER_MSGID, ServiceCore
 from collins.service.startsession import DEADLINE_MS, GIVE_UP_MS, SessionStarter
 from collins.service.storefeed import StoreFeed
 from collins.service.weblaunch import Launcher
@@ -38,6 +38,9 @@ MODELS = [
 class LaunchCore:
     """A `ServiceCore` as far as a launch asks: a real store and state, and
     sessions that are `FakeSession`s."""
+
+    notifications = None
+    session_opened = ServiceCore.session_opened
 
     def __init__(self, app_state) -> None:
         self.state = app_state.AppState(migrate=True, device=False)
