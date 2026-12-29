@@ -537,6 +537,20 @@ Enter opens, Esc closes.
   stands where the reconnect banner goes, with **Cancel**. A window that
   finds an older service speaking a protocol it does not offers the same
   restart, or Quit; a newer service asks for Collins to be upgraded.
+- **After a crash or a reboot** the sessions that were running come back.
+  When the machine went down, or the processes that held the sessions were
+  killed, the next start of the service resumes each session whose agent was
+  running (`claude --resume`), one after the other: those that were at work
+  first, then the ones used last. Nothing is typed into them, so a session that
+  was cut off in the middle of a turn waits at its prompt. The ones you had
+  archived stay put away, and one that was sandboxed comes back in its sandbox
+  or not at all. A session resumed this way that goes down again within three
+  hours is left stopped, in case it is what takes the machine down. Permission
+  modes, the terminal panel's shells and [access to your
+  computer](#client-access) do not come back. **Resume interrupted sessions**
+  (Preferences → *Token use*) is *Reopen*, the default, or *Off*. The service
+  starts with the first window unless you enabled its unit; see
+  [The service](/guide/service#after-a-crash-or-a-reboot).
 - **An orange banner** across the top of the window says when the service
   and the window run different Collins versions, which a package upgrade
   leaves until each restarts. When the service is the older one it offers
@@ -2593,7 +2607,9 @@ Claude on your behalf — the **Session title model** and **Icon generation
 model** pickers (each with a **None** option — it replaced the
 *Auto-generate session titles* switch, and is the icon picker's default), an
 **Auto-renew the Claude login** switch (on) for the throwaway run that repairs
-an expired login — off, the usage panel just says to run `claude` yourself — and
+an expired login — off, the usage panel just says to run `claude` yourself —
+**Resume interrupted sessions** (*Reopen* or *Off*) for what a crash or a reboot
+took, and
 the **Model list** row, which is free — followed by a switch for each of the
 **built-in MCP tools** the agent can call, the **status icon**, **Reopen the
 last session**, a **Sandbox** group — **Sandbox new sessions**, **Skip

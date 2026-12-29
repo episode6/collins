@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-25. Full change history: git log for this file.
+fork. Last modified: 2026-12-29. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -447,6 +447,7 @@ collins/
 ├── clientsession.py  # the window's mirror of one session on the service
 ├── api/              # the socket's protocol, server (service) and client (window)
 ├── service/          # collins-service: the core, pty server, sessions, tracker, background agents
+├── crashresume.py    # which sessions a crash or a reboot took, for the service to resume
 ├── mcpserver.py      # the MCP socket sessions call, run by the service
 ├── mcptools.py       # the tools it offers (notify, spawn, show_image, …)
 ├── reachexec.py      # collins-client: a session's program asks for a command on the client

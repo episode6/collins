@@ -545,6 +545,12 @@ downloads of each version, see the
   as the archive landed. It now closes early only when the session or
   project it is about leaves the list.
 
+- **Sessions come back after a crash or a reboot.** When the machine goes
+  down, or the processes that hold the sessions are killed, the next start of
+  the service resumes the sessions that were running, one after the other, with
+  nothing typed into them. One that goes down again within three hours of that
+  stays stopped. *Resume interrupted sessions* in Preferences → *Token use*
+  turns it off. See [The service](/guide/service#after-a-crash-or-a-reboot).
 - **A reboot stops the service before its sessions.** The service's systemd
   unit is now ordered after the keeper's, so when the machine shuts down the
   service has recorded which sessions were running before they end. The

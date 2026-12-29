@@ -1788,8 +1788,7 @@ The `Session` is the service's (spec §3.19). The pieces:
   again. Such a run records
   neither its start nor its stop, so the next start is judged by the last
   readable one. `record_stopping` is the first thing `Service.stop` does: a
-  machine that goes down a moment later was shut down, not crashed. Nothing
-  resumes a plan yet: `start_resume` logs and removes it. **Every one of these
+  machine that goes down a moment later was shut down, not crashed. **Every one of these
   writes is durable, and only they and the rows that say which session runs**
   (`AppState.set_pty`: a row added or removed, its `session`, `minted` or
   `cli`): a sync costs milliseconds or more on the main loop, so the rows a start
@@ -1798,6 +1797,34 @@ The `Session` is the service's (spec §3.19). The pieces:
   one (`AppState.save`). Tests:
   `tests/test_crashresume.py`, `tests/test_interruption.py` (a real service
   taken through a restart, a reboot, a crash and a kill by `COLLINS_BOOT_ID`).
+- **The resumer** (`service/resumer.py`, `ServiceCore.start_resume`, the last
+  step of a start; `stop_resume`, called right after `record_stopping`, since a
+  stop with no keeper runs the loop on for up to `STOP_BOUND_S`, and again in
+  `_stop_services`). It works through the plan once: the store's first scan
+  (`_first_scan`, not the first `refreshed`: a title that lands redraws the rows
+  before it), 5 s, then what needs no launch all at once (the guard, `unbound`
+  with no transcript, archived, gone, the setting, no CLI, over 20), then the
+  transcripts on a thread for the order, then a launch at a time. **The next
+  launch waits for this one's `cli_ever_ran`**, for 30 s at most, and never comes
+  less than 3 s after it. What to keep when changing it:
+  - The stamp (`auto_resumed`) is saved durably **before** `ask`, and one whose
+    save raises is taken back and the session not started (`failed: unsaved`).
+    Every other save may fail: the plan in memory is the one that counts.
+  - **It holds no `SessionRecord`.** A window that starts at the same time spawns
+    the same session: refused if ours is up (it attaches), else our pty is closed
+    for its own. So each look finds the live record by the session's id, the
+    newest pty, no fork.
+  - A sandboxed one goes through `SessionStarter.require_box`, as the phone's does,
+    and does not count as up before its box is there.
+  - Beside an unread keeper it is not started at all: the sessions may run in it.
+  - With nobody attached a resumed session is on the startup hold every pty has
+    (`close_if_orphan_shell`), which ends when its CLI is seen.
+  - `transcript_facts` is no `TranscriptModel`: that one's open turn is the finish
+    judge's, and is true in idle sessions too. It reads `size` bytes and no more,
+    the length the transcript had before anything was resumed. In doubt a session
+    was not working.
+  Tests: `tests/test_resumer.py` (a fake core and clock over a real state),
+  `tests/fixtures/crashresume/`, `scripts/check_crash_resume.py`.
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable
   (`AppState.set_pty`) keeps a row per live pty in
   `state.json` (§3.8): kind, session (or `minted` until there is one),

@@ -469,6 +469,18 @@ child stays in `/proc` as a zombie until then, which cost every check the whole
 10 s of the wait. A watchdog that leaves through `os._exit` still calls
 `e2e_service._stop_all()` first, as `check_service_restart.py` does.
 
+**A crash of the machine** is `check_crash_resume.py`: SIGKILL to the service and
+then to the keeper (children of the check's own, each pid's command line checked for
+the run's app id first), and another `COLLINS_BOOT_ID` for the next
+`start_service`. It sets a scratch `HOME`, so that no login profile puts the real
+`claude` in front of the shim, since what it is about is a service that starts one
+by itself. Two things the harness does differently from life: it starts the keeper
+before the service, which on the same boot reads as *another keeper* (`killed`), so
+the scenario of a stop by hand lets the service start its own (`COLLINS_KEEPER=none`
+in the check's environment as `start_keeper` reads it, not in the service's); and
+`COLLINS_RESUME_SETTLE_S` / `COLLINS_RESUME_STAGGER_S` shorten the resumer's waits,
+beside the debug API alone.
+
 **A check ends what it started, however it ends.** `e2e_service` starts the
 service and the keeper in sessions of their own, with `PR_SET_PDEATHSIG` and with
 `SIGHUP` at its default. The last matters under `nohup`: an ignored `SIGHUP` is
