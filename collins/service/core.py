@@ -605,6 +605,7 @@ class ServiceCore:
         self._keeper_word = crashresume.KEEPER_NONE
         self._run_recorded = False
         self._resumer: resumer.Resumer | None = None  # while there is a plan (start_resume)
+        self._interruption_found = False  # this start made the plan, not the last one
 
     # -- the keeper and the adoption (PR-3.6, §3.10 item 2)
 
@@ -649,6 +650,7 @@ class ServiceCore:
             return
         left = self.state.get_interruption(self.app_id)
         plan = crashresume.new_plan(kind, entries, prev, time.time(), left)
+        self._interruption_found = True  # in memory whatever becomes of the write
         try:
             self.state.set_interruption(self.app_id, plan)
         except OSError as exc:
@@ -710,6 +712,7 @@ class ServiceCore:
         try:
             self._resumer = resumer.Resumer(
                 self,
+                found_now=self._interruption_found,
                 settle_s=seconds("COLLINS_RESUME_SETTLE_S", resumer.SETTLE_S, self.debug),
                 stagger_s=seconds("COLLINS_RESUME_STAGGER_S", resumer.STAGGER_S, self.debug),
             )

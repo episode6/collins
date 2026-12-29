@@ -286,8 +286,12 @@ def test_what_the_last_start_left_unfinished_goes_on(last):
     left = crashresume.new_plan("reboot", entries, run, 900.0)
     last.state.set_interruption(APP, left)
     last.left()
-    last.start()
+    core = last.start()
     assert last.plan() == left  # nothing new: taken up where it was
+    core.store = SimpleNamespace(scanned=True)
+    core.start_resume()
+    assert not core._resumer._found_now  # and its age counts
+    core.stop_resume()
     last.left(agent(sid(3)))
     last.start()
     plan = last.plan()
@@ -331,6 +335,7 @@ def test_a_plan_is_taken_up_and_a_stop_leaves_it(last, monkeypatch, caplog):
     core.start_resume()
     assert "interruption (reboot): 2 session(s) to look at" in caplog.text
     assert core._resumer._settle_ms == 5000 and core._resumer._stagger_ms == 3000
+    assert core._resumer._found_now
     core.stop_resume()
     core.stop_resume()
     assert core._resumer is None and len(last.plan()["entries"]) == 2

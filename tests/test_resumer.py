@@ -172,10 +172,10 @@ def rig(app_state, tmp_path, caplog):
         else:
             landed(work())
 
-    def start():
+    def start(found_now=False):
         one = Resumer(
             core, core.clock.timeout_add, core.clock.source_remove,
-            lambda: NOW + core.clock.now / 1000, on_thread=on_thread,
+            lambda: NOW + core.clock.now / 1000, on_thread=on_thread, found_now=found_now,
         )
         one.start()
         rig.resumer = one
@@ -288,6 +288,24 @@ def test_off_starts_nothing(rig):
     rig.core.cli = ""
     rig.run(1, 2, 3)
     assert rig.outcomes() == {n: "skipped (off)" for n in (1, 2, 3)}
+    assert rig.core.asked == [] and rig.left() is None
+
+
+@pytest.mark.parametrize("nothing_starts", ["off", "stale"])
+def test_what_is_none_to_resume_is_that_whatever_else_is_so(rig, nothing_starts):
+    """Told of to nobody, neither as stopped nor as left out."""
+    if nothing_starts == "off":
+        rig.state.set_setting(crashresume.SETTING, "off")
+    rig.state.set_archived(sid(1), True)
+    del rig.store.known[sid(2)]
+    del rig.store.known[sid(3)]
+    unbound = {"state": "pending", "unbound": True}
+    age = 30 if nothing_starts == "off" else 2 * crashresume.PLAN_STALE_S
+    rig.run(1, 2, {"session": sid(3), **unbound}, {"session": sid(4), **unbound}, 5, found=NOW - age)
+    assert rig.outcomes() == {
+        1: "skipped (archived)", 2: "skipped (gone)",
+        4: f"skipped ({nothing_starts})", 5: f"skipped ({nothing_starts})",
+    }
     assert rig.core.asked == [] and rig.left() is None
 
 
@@ -592,15 +610,24 @@ def test_a_plan_left_unfinished_goes_on_where_it_was(rig, age):
     assert rig.outcomes() == {1: "resumed", 2: "resumed", 3: "failed (refused)"}
 
 
-@pytest.mark.parametrize("age", [crashresume.PLAN_STALE_S, 5 * 86_400])
+@pytest.mark.parametrize("age", [crashresume.PLAN_STALE_S, 5 * 86_400, -60], ids=["hour", "days", "future"])
 def test_an_old_plan_starts_nothing(rig, age):
-    """Whatever its entries would have come to: a stamp, an archive and the
-    setting are not looked at."""
+    """Nor holds anything, whatever the stamps and the setting say. One from
+    later than now is of no known age: the clock was set back."""
     rig.state.set_auto_resumed({sid(2): NOW - 600})
-    rig.state.set_archived(sid(3), True)
-    rig.run({"session": sid(1), "state": "resumed"}, 2, 3, 4, found=NOW - age)
+    rig.state.set_setting(crashresume.SETTING, "off")
+    rig.run({"session": sid(1), "state": "resumed"}, 2, 3, found=NOW - age)
     assert rig.core.asked == [] and rig.left() is None
-    assert rig.outcomes() == {1: "resumed", **{n: "skipped (stale)" for n in (2, 3, 4)}}
+    assert rig.outcomes() == {1: "resumed", 2: "skipped (stale)", 3: "skipped (stale)"}
+
+
+@pytest.mark.parametrize("found", [NOW - 2 * 3600, NOW + 2 * 3600], ids=["on", "back"])
+def test_a_plan_of_this_start_is_never_too_old(rig, found):
+    """The clock was set two hours on, or back, as the network came up."""
+    rig.plan(1, found=found)
+    rig.start(found_now=True)
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed"}
 
 
 def test_one_that_was_being_started_as_the_service_died_is_held(rig):

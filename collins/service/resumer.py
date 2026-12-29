@@ -18,8 +18,8 @@ clients doing the same. So:
   started the session by itself.
 - One launch at a time, `STAGGER_S` apart at the least, `RESUME_MAX` at most.
 - The setting is read again before each one: `off` stops the rest.
-- A plan left for over an hour starts nothing: the person may have used and ended
-  its sessions since.
+- A plan the last start left starts nothing once it is an hour old: the person may
+  have used and ended its sessions since.
 - **A session with a live pty is not asked for**, whatever runs in it. The service
   takes a pty with no CLI in front for a shell an agent left and closes it for the
   next `spawn`, and a window's launch still on its way looks the same.
@@ -76,9 +76,11 @@ def _on_thread(work: Callable[[], object], landed: Callable[[object], None]) -> 
 
 
 class Resumer:
-    """One plan, worked through once. *core* is the `ServiceCore`; *timeout_add*
-    and *source_remove* are GLib's, *clock* the wall clock (what the loop guard's
-    stamps are in), *on_thread* runs a work and lands its result."""
+    """One plan, worked through once. *core* is the `ServiceCore`; *found_now*
+    whether this start made the plan, which is then not too old however the
+    clock was set since; *timeout_add* and *source_remove* are GLib's, *clock*
+    the wall clock (what the loop guard's stamps are in), *on_thread* runs a work
+    and lands its result."""
 
     def __init__(
         self,
@@ -87,6 +89,7 @@ class Resumer:
         source_remove: Callable[[int], object] | None = None,
         clock: Callable[[], float] = time.time,
         *,
+        found_now: bool = False,
         on_thread: Callable[[Callable, Callable], object] = _on_thread,
         settle_s: float = SETTLE_S,
         stagger_s: float = STAGGER_S,
@@ -100,6 +103,7 @@ class Resumer:
         self._timeout_add = timeout_add
         self._source_remove = source_remove
         self._clock = clock
+        self._found_now = found_now
         self._on_thread = on_thread
         self._settle_ms = int(settle_s * 1000)
         self._stagger_ms = int(stagger_s * 1000)
@@ -221,23 +225,29 @@ class Resumer:
 
     def _settle(self) -> None:
         """The entries that nothing is started for, all at once; then the
-        transcripts of the others are read."""
-        if self._clock() - self._plan["found"] > crashresume.PLAN_STALE_S:
+        transcripts of the others are read. A session that is none to resume
+        any more is that whatever else is so: it is told of to nobody."""
+        self._drop_those_gone()
+        if self._too_old():
             self._leave(self._pending(), "stale")
         elif self._setting() == crashresume.OFF:
             self._leave(self._pending(), "off")  # before the guard: nothing is held back
         else:
-            self._sort_out()
+            self._hold_back()
         self._save()
         if self._pending():
             self._read_transcripts()
         else:
             self._finish()
 
-    def _sort_out(self) -> None:
-        core, plan = self._core, self._plan
-        stamps = core.state.get_auto_resumed()
-        plan["entries"] = crashresume.guard(plan["entries"], stamps, self._clock())
+    def _too_old(self) -> bool:
+        """Of a plan the last start left: over an hour old, or from later than
+        now, the clock having been set back."""
+        if self._found_now:
+            return False
+        return not 0 <= self._clock() - self._plan["found"] <= crashresume.PLAN_STALE_S
+
+    def _drop_those_gone(self) -> None:
         never_sent = []
         for entry in self._pending():
             try:
@@ -248,7 +258,12 @@ class Resumer:
             except Exception:
                 log.exception("session %s could not be looked at", entry["session"])
                 self._set(entry, FAILED, "refused")
-        plan["entries"] = [entry for entry in plan["entries"] if entry not in never_sent]
+        self._plan["entries"] = [entry for entry in self._plan["entries"] if entry not in never_sent]
+
+    def _hold_back(self) -> None:
+        """The loop guard, a machine with no CLI, and the most there may be."""
+        core, plan = self._core, self._plan
+        plan["entries"] = crashresume.guard(plan["entries"], core.state.get_auto_resumed(), self._clock())
         pending = self._pending()
         if pending and not core.cli_found():
             for entry in pending:
