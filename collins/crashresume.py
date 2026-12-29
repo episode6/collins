@@ -204,10 +204,10 @@ def candidates(
 ) -> list[dict]:
     """The plan's entries, one per session: those of *lost_rows* (pty id ->
     the pty table's row) whose CLI ran, in pty id order, then those of
-    *resume_ids* (the run's ``ended``). *size_of* is
-    asked for the length in bytes of a session's transcript, by its id and the
-    folder it ran in ("" when that is not known), None for no file: whatever
-    is written past it came after the interruption."""
+    *resume_ids* (the run's ``ended``). *size_of* is asked for the length in
+    bytes of a session's transcript, by its id and the folder it ran in ("" when
+    that is not known), None for no file: whatever is written past it came after
+    the interruption."""
     entries: list[dict] = []
     known: set[str] = set()
 

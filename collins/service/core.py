@@ -5498,8 +5498,8 @@ class ServiceCore:
         not a shell an agent left, nor a fork that wears its origin's id) are
         recorded as `resume_on_start`, and in this run's own record, where the
         next start reads what a machine that was shut down took
-        (`_note_interruption`); each agent session
-        runs its graceful close flow (the provider's exit keystrokes, the
+        (`_note_interruption`); each agent session runs its graceful close
+        flow (the provider's exit keystrokes, the
         nudges, the worktree dialog answered, its budget, then the pty
         closed: SIGHUP, and SIGKILL after `CLOSE_GRACE_MS`); once every
         agent pty has exited, or `STOP_BOUND_S` has passed, `shutdown()`

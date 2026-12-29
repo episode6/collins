@@ -271,7 +271,6 @@ class Resumer:
             (entry["session"], self._core.store.get_session(entry["session"]).jsonl_path, entry.get("size"))
             for entry in self._pending()
         ]
-
         waiting = True
 
         def work() -> dict:
