@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-27. Full change history: git log for this file.
+# fork. Last modified: 2026-12-29. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -178,6 +178,9 @@ _TOKEN_ROW_TERMS = {
     "title_model": (N_("None"), "haiku", "sonnet", "opus", "auto-generate", "titles", "off"),
     "icon_model": (N_("None"), "haiku", "sonnet", "opus"),
     "auto_renew_login": ("token", "oauth", "regenerate", "refresh", "expired", "login"),
+    "resume_interrupted_sessions": (
+        "crash", "reboot", "restart", "resume", "interrupted", "power", "continue", "unattended",
+    ),
     "model_list": (N_("Refresh"), "models api"),
 }
 

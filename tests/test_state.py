@@ -221,6 +221,23 @@ def test_running_session_behavior_settings(app_state):
     assert fresh.get_setting("quit_with_running_sessions") == "exit"
 
 
+def test_interrupted_sessions_are_reopened_unless_told_otherwise(app_state):
+    """A word that is none of the three, from a file somebody edited or a build
+    that had others, is the default and never `continue`."""
+    key = "resume_interrupted_sessions"
+    service = app_state.AppState(migrate=True, device=False)
+    assert service.get_setting(key) == "reopen"
+    for word in ("off", "continue", "reopen"):
+        service.set_setting(key, word)
+        assert app_state.AppState().get_setting(key) == word
+    path = app_state._STATE_FILE
+    for stored in ("on", "", None, True):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["settings"][key] = stored
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert app_state.AppState(migrate=True, device=False).get_setting(key) == "reopen"
+
+
 @pytest.mark.parametrize("stored", ["detach", "background", "", "never"])
 def test_an_archive_answer_that_is_gone_reads_as_ask_and_is_written_so(app_state, stored):
     """Leaving the session running (`detach`), or handing it to the CLI

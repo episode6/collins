@@ -4113,6 +4113,7 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `title_model` | string | The `--model` for generated session titles; empty is automatic. |
 | `icon_model` | string | The `--model` for generated project icons; empty is automatic. |
 | `auto_renew_login` | boolean | Repair an expired CLI login with one headless run. |
+| `resume_interrupted_sessions` | string | What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and `continue` resume them. |
 | `worktree_new_sessions` | boolean | Start new sessions in a git worktree. |
 | `clone_directory` | string | Where a cloned repository goes by default. |
 | `sandbox_new_sessions` | boolean | Start new sessions sandboxed. |

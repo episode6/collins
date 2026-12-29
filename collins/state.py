@@ -142,6 +142,12 @@ DEFAULT_SETTINGS = {
     # Off, the usage panel just says the login expired and leaves running
     # `claude` to the user. The third of the Token use rows in Preferences.
     "auto_renew_login": True,
+    # What the service does at start with the sessions whose CLI ran when the
+    # machine went down or their processes were killed (crashresume,
+    # service/resumer): nothing, resume them, or resume them and tell the ones
+    # that were working to go on. `continue` types a prompt with nobody
+    # watching: it is disclosed in Preferences, Token use.
+    "resume_interrupted_sessions": crashresume.REOPEN,
     # Retitle a session to its newest pull request's title as PRs are
     # detected (see SessionStore.apply_pr_title). Fills the generated-name
     # slot, so a manual rename always wins.
@@ -559,6 +565,7 @@ SERVICE_SETTINGS: frozenset[str] = frozenset({
     "title_model",
     "icon_model",
     "auto_renew_login",
+    "resume_interrupted_sessions",
     "worktree_new_sessions",
     "clone_directory",
     "sandbox_new_sessions",
@@ -667,7 +674,10 @@ DEVICE_SETTINGS: frozenset[str] = frozenset({
 
 # The service settings that take one of a few words: anything else is refused
 # from a client (`state.set`) and read as the default from the file.
-SETTING_CHOICES: dict[str, tuple[str, ...]] = {"archive_running_session": ("ask", "exit")}
+SETTING_CHOICES: dict[str, tuple[str, ...]] = {
+    "archive_running_session": ("ask", "exit"),
+    "resume_interrupted_sessions": crashresume.MODES,
+}
 # The service settings that are lists of variables (sessionenv): one with a
 # line that is none is refused whole from a client, and loses that line when it
 # is read from the file.

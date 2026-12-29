@@ -3676,6 +3676,11 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     ),
     "icon_model": ServiceSetting("string", "The `--model` for generated project icons; empty is automatic."),
     "auto_renew_login": ServiceSetting("boolean", "Repair an expired CLI login with one headless run."),
+    "resume_interrupted_sessions": ServiceSetting(
+        "string",
+        "What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and "
+        "`continue` resume them.",
+    ),
     "worktree_new_sessions": ServiceSetting("boolean", "Start new sessions in a git worktree."),
     "clone_directory": ServiceSetting("string", "Where a cloned repository goes by default."),
     "sandbox_new_sessions": ServiceSetting("boolean", "Start new sessions sandboxed."),

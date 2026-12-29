@@ -74,6 +74,15 @@ KEEPER_STARTED_STALE = "started-stale"  # started here; the last one left its pi
 KEEPER_STARTED_CLEAN = "started-clean"  # started here; the last one ended in order, or never was
 KEEPER_NONE = "none"  # none is attached
 
+# The setting, and what a start does with the sessions an interruption took:
+# nothing, resume them, or resume them and tell those that were working to go on
+# (`continue`, which resumes alone until the messages are built).
+SETTING = "resume_interrupted_sessions"
+OFF = "off"
+REOPEN = "reopen"
+CONTINUE = "continue"
+MODES = (OFF, REOPEN, CONTINUE)
+
 # A session resumed by itself less than this ago is left stopped when it goes
 # down again: it may be what takes the machine down.
 LOOP_WINDOW_S = 3 * 3600
@@ -93,7 +102,8 @@ FAILED = "failed"
 STATES = (PENDING, RESUMED, RUNNING, HELD, SKIPPED, FAILED)
 WHYS: Mapping[str, tuple[str, ...]] = {
     SKIPPED: ("off", "archived", "gone", "agent", "cap"),
-    FAILED: ("refused", "no-cli", "no-box", "exited"),
+    # "unsaved": its loop guard stamp could not be written, so it was not started.
+    FAILED: ("refused", "no-cli", "no-box", "exited", "unsaved"),
 }
 # An entry's message, once it is owed one, and why one was not sent.
 MESSAGES = ("due", "sent", "unsent")

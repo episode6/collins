@@ -6548,15 +6548,23 @@ def test_what_archives_by_itself_ends_nothing(away):
     assert _stays(away, pty)
 
 
-def test_the_setting_takes_its_two_words(away):
-    entry = {"t": "state.set", "key": "settings", "entry": "archive_running_session"}
-    away.client.request({**entry, "value": "exit"})
-    assert away.state.get_setting("archive_running_session") == "exit"
-    for word in ("detach", "background", ""):
+@pytest.mark.parametrize(
+    "key,taken,refuses",
+    [
+        ("archive_running_session", ("exit",), ("detach", "background", "")),
+        ("resume_interrupted_sessions", ("continue", "reopen", "off"), ("on", "")),
+    ],
+)
+def test_a_choice_takes_its_words_alone(away, key, taken, refuses):
+    entry = {"t": "state.set", "key": "settings", "entry": key}
+    for word in taken:
+        away.client.request({**entry, "value": word})
+        assert away.state.get_setting(key) == word
+    for word in refuses:
         with pytest.raises(loopback.RequestRefused) as refused:
             away.client.request({**entry, "value": word})
         assert refused.value.error == "invalid"
-    assert away.state.get_setting("archive_running_session") == "exit"
+    assert away.state.get_setting(key) == taken[-1]
 
 
 def _archived_rows(away):

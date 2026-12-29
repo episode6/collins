@@ -32,7 +32,15 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from . import claudemodels, formatting, mcptools, modelcatalog, prefslayout, tokenrefresh  # noqa: E402
+from . import (  # noqa: E402
+    claudemodels,
+    crashresume,
+    formatting,
+    mcptools,
+    modelcatalog,
+    prefslayout,
+    tokenrefresh,
+)
 from .i18n import N_, _  # noqa: E402
 from .state import AppState  # noqa: E402
 
@@ -394,9 +402,34 @@ def _keep_value_readable(row: Adw.ComboRow) -> None:
             stack.append(first)
 
 
+# What the *Resume interrupted sessions* row offers, by the setting's value. A
+# stored "continue" resumes and tells nobody anything yet, so it is shown as
+# "reopen", and stays stored until the row is changed.
+RESUME_CHOICES = ((crashresume.OFF, N_("Off")), (crashresume.REOPEN, N_("Reopen")))
+
+
+def _resume_row(state: AppState, on_change: Callable[[], None]) -> Adw.ComboRow:
+    row = Adw.ComboRow(
+        title=_("Resume interrupted sessions"),
+        subtitle=_("After a crash or restart of the service's machine."),
+    )
+    row.set_model(Gtk.StringList.new([_(label) for _value, label in RESUME_CHOICES]))
+    off = state.get_setting(crashresume.SETTING) == crashresume.OFF
+    row.set_selected(0 if off else 1)
+
+    def on_selected(row: Adw.ComboRow, _pspec) -> None:
+        # Read by the service at its next start, and by one resuming now.
+        state.set_setting(crashresume.SETTING, RESUME_CHOICES[row.get_selected()][0])
+        on_change()
+
+    row.connect("notify::selected", on_selected)
+    return row
+
+
 def build_token_rows(state: AppState, on_change: Callable[[], None]) -> list[Gtk.Widget]:
     """The Token use group's rows, in prefslayout.TOKEN_USE_ROWS order: the
-    two model pickers, the login-renew switch, and the Model list status row.
+    two model pickers, the login-renew switch, what becomes of interrupted
+    sessions, and the Model list status row.
 
     Each writes its setting as it changes and calls *on_change* after.
     """
@@ -423,6 +456,7 @@ def build_token_rows(state: AppState, on_change: Callable[[], None]) -> list[Gtk
         "title_model": models.rows["title_model"],
         "icon_model": models.rows["icon_model"],
         "auto_renew_login": renew,
+        crashresume.SETTING: _resume_row(state, on_change),
         "model_list": models.status_row,
     }
     return [rows[key] for key in prefslayout.TOKEN_USE_ROWS]
