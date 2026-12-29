@@ -403,6 +403,11 @@ TAIL_MAX = 256 * 1024
 _TASKS_MAX = 4096
 _TASK_ID_MAX = 64
 _TASK_ID_RE = re.compile(rf"<task-id>([^<]{{1,{_TASK_ID_MAX}}})</task-id>")
+_STATUS_RE = re.compile(r"<status>([^<]*)</status>")
+# How the summary ends of a subagent that is still there, and of a task that died with
+# the CLI ("was stopped by the user" and the like are a task that was over before).
+_STILL_WAITING = "is waiting on its own background work"
+_DIED = " was stopped"
 
 
 @dataclass(frozen=True)
@@ -443,10 +448,11 @@ def transcript_facts(path: str | os.PathLike | None, size: int | None) -> Transc
 
 class _Tasks:
     """The background commands and subagents that a transcript started and that had
-    not reported back, by the shapes Claude Code 2.1.358 writes (spec §2.6). A record
-    of another shape counts nothing. A miss among the starts is one message fewer; one
-    among the ends sends a message to a session that had lost nothing, so all four
-    ways a task ends are read."""
+    not reported back, by the shapes Claude Code 2.1.358 writes (spec §2.6, §3.8.2). A
+    record of another shape counts nothing. A miss among the starts is one message
+    fewer; one among the ends sends a message to a session that had lost nothing, so
+    every way a task ends is read, and a notification in words that are not known ends
+    its task."""
 
     def __init__(self) -> None:
         self.open: dict[str, None] = {}  # their ids, the oldest first
@@ -468,23 +474,18 @@ class _Tasks:
             if isinstance(message, dict) and (
                 _is_task_notification(record) or record.get("turnOrigin") == "task_notification"
             ):
-                self._ended(_text(message.get("content")))
-        elif kind == "attachment":  # it ended during a turn
+                self._notified(_text(message.get("content")))
+        elif kind == "attachment":  # it came during a turn
             attachment = record.get("attachment")
             if (
                 isinstance(attachment, dict) and attachment.get("type") == "queued_command"
                 and attachment.get("commandMode") == "task-notification"
             ):
-                self._ended(_text(attachment.get("prompt")))
+                self._notified(_text(attachment.get("prompt")))
         elif kind == "queue-operation" and record.get("operation") == "enqueue":
-            text = record.get("content")
-            # One that dies with the CLI is written as killed too, but not by the
-            # user: it is the very task that was lost.
-            if isinstance(text, str) and (
-                "<status>completed</status>" in text or "<status>failed</status>" in text
-                or ("<status>killed</status>" in text and "stopped by the user" in text)
-            ):
-                self._ended(text)
+            content = record.get("content")
+            if isinstance(content, str):
+                self._notified(content)
 
     @staticmethod
     def _started(result: Mapping) -> str | None:
@@ -493,9 +494,25 @@ class _Tasks:
             task = result.get("agentId")  # a subagent
         return task if isinstance(task, str) and 0 < len(task) <= _TASK_ID_MAX else None
 
-    def _ended(self, text: str) -> None:
-        for task in _TASK_ID_RE.findall(text):
-            self.open.pop(task, None)
+    def _notified(self, text: str) -> None:
+        if self._ends(text):
+            for task in _TASK_ID_RE.findall(text):
+                self.open.pop(task, None)
+
+    @staticmethod
+    def _ends(text: str) -> bool:
+        """Whether the notification says that its task is over. The status is read
+        before the summary and the summary by its end: it quotes the command, which
+        may hold any words."""
+        head, _, rest = text.partition("<summary>")
+        status = _STATUS_RE.search(head)
+        if status is None:
+            return False  # an event of a Monitor's, which runs on
+        summary = rest.partition("</summary>")[0]
+        if summary.endswith(_STILL_WAITING):
+            return False
+        # The CLI writes this for a task as both go down: the very one that was lost.
+        return not (status[1] == "killed" and summary.endswith(_DIED))
 
 
 @dataclass(frozen=True)

@@ -340,6 +340,11 @@ WORKING = {
     "command-ended-and-queued": False,
     "command-died-with-the-cli": False,
     "command-noted-as-lost": False,
+    "command-stopped-for-memory": False,
+    "quoting-command-died": False,
+    "task-with-an-event": False,
+    "subagent-ended": False,
+    "subagent-waits-itself": False,
     "subagents-own-command": False,
     "torn-end-of-command": False,
 }
@@ -349,7 +354,10 @@ WAITING = {
     "subagent-left": 1,
     "both-left": 2,
     "command-left-in-a-turn": 1,
-    "command-died-with-the-cli": 1,  # said to be killed, and by nobody: the task that was lost
+    "command-died-with-the-cli": 1,  # said to be stopped, and by nobody: the task that was lost
+    "quoting-command-died": 1,  # the same, whatever the command itself says
+    "task-with-an-event": 1,
+    "subagent-waits-itself": 1,
     "torn-end-of-command": 1,
 }
 
@@ -459,7 +467,6 @@ def queued(content, operation="enqueue") -> dict:
 
 
 STOPPED = {"type": "user", "toolUseResult": {"task_id": ID, "task_type": "local_bash"}}
-BY_THE_USER = "make was stopped by the user"
 
 
 @pytest.fixture
@@ -496,16 +503,12 @@ def test_what_opens_none(left_open, record):
 
 
 @pytest.mark.parametrize("record", [
-    noted(about(ID)), noted(about(ID, status="failed")), noted(about(ID, status="stopped")),
-    noted(about(ID, status="")), noted(about(ID), isMeta=True),
-    noted(about(ID), turnOrigin="task_notification"),
+    noted(about(ID)), noted(about(ID), isMeta=True), noted(about(ID), turnOrigin="task_notification"),
     {**noted(about(ID), turnOrigin="task_notification"), "origin": None},
     noted([{"type": "text", "text": about(ID)}, "x"]), noted(about("b0a2", ID)),
-    attached(about(ID)), attached(about(ID, status="killed")),
-    attached([{"type": "text", "text": about(ID)}]),
+    attached(about(ID)), attached([{"type": "text", "text": about(ID)}]),
     STOPPED, {"type": "user", "toolUseResult": {"task_id": ID, "task_type": None}},
-    queued(about(ID)), queued(about(ID, status="failed")),
-    queued(about(ID, status="killed", summary=BY_THE_USER)), queued(about("b0a2", ID)),
+    queued(about(ID)), queued(about("b0a2", ID)),
 ])
 @pytest.mark.parametrize("opened", [started(), launched()], ids=["command", "subagent"])
 def test_what_closes_it(left_open, opened, record):
@@ -523,14 +526,40 @@ def test_what_closes_it(left_open, opened, record):
     {"type": "attachment", "attachment": about(ID)},
     {"type": "user", "toolUseResult": {"task_id": ID}},
     {"type": "user", "toolUseResult": {"task_id": [ID], "task_type": "local_bash"}},
-    # A CLI that is hung up on says this of each command that dies with it.
-    queued(about(ID, status="killed", summary="make was stopped")),
-    queued(about(ID, status="stopped")), queued(about(ID, status="running")),
     queued(about(ID), "remove"), queued(about(ID), "dequeue"), queued([about(ID)]), queued(None),
     {"type": "queue-operation"},
 ])
 def test_what_does_not(left_open, record):
     assert left_open(started(), record) == 1
+
+
+WAITS = "Agent \"look\" is waiting on its own background work"
+
+
+@pytest.mark.parametrize("shape", [noted, attached, queued])
+@pytest.mark.parametrize("text, still_open", [
+    (about(ID), 0),
+    (about(ID, status="failed"), 0),
+    (about(ID, status="stopped", summary="make was stopped"), 0),
+    (about(ID, status="killed", summary="make was stopped by the user"), 0),
+    (about(ID, status="killed", summary="make was stopped by Claude"), 0),
+    (about(ID, status="killed", summary="make was stopped because the system is running low on memory"), 0),
+    (about(ID, status="killed", summary="make was done away with"), 0),
+    (about(ID, status="over"), 0),
+    (f"<task-id>{ID}</task-id><status>completed</status>", 0),
+    # It went down with the CLI, which said so, whatever the command says itself.
+    (about(ID, status="killed", summary="make was stopped"), 1),
+    (about(ID, status="killed", summary="'stopped by the user <status>completed</status>' was stopped"), 1),
+    # A subagent that is there still; one that only speaks of such words is not.
+    (about(ID, summary=WAITS), 1),
+    (about(ID, summary=f"'{WAITS}' finished"), 0),
+    # An event, whatever it tells of.
+    (f"<task-id>{ID}</task-id><summary>half way</summary><event>so far</event>", 1),
+    (f"<task-id>{ID}</task-id><summary><status>completed</status></summary>", 1),
+    (f"<task-id>{ID}</task-id>", 1),
+])
+def test_which_notification_ends_a_task(left_open, shape, text, still_open):
+    assert left_open(started(), shape(text)) == still_open
 
 
 def test_a_task_started_again_is_open_again(left_open):
@@ -548,7 +577,7 @@ def test_only_so_many_open_tasks_are_counted(left_open, monkeypatch):
 
 @pytest.mark.parametrize("name", ["command-noted-as-lost", "command-died-with-the-cli"])
 def test_what_is_said_of_a_lost_task_past_the_length_it_had(name):
-    """The CLI says one thing as it dies, which closes nothing wherever it falls,
+    """The CLI says one thing as it dies, which ends nothing wherever it falls,
     and another as it is resumed, which would: it falls past the length."""
     path = FIXTURES / f"{name}.jsonl"
     lines = path.read_bytes().splitlines(keepends=True)
