@@ -541,13 +541,15 @@ Enter opens, Esc closes.
   When the machine went down, or the processes that held the sessions were
   killed, the next start of the service resumes each session whose agent was
   running (`claude --resume`), one after the other: those that were at work
-  first, then the ones used last. Nothing is typed into them, so a session that
-  was cut off in the middle of a turn waits at its prompt, unless you chose
-  *Continue*: those are then sent one message to pick up where they left off,
-  which spends tokens with nobody watching. The ones you had
-  archived stay put away, and one that was sandboxed comes back in its sandbox
-  or not at all. A session resumed this way that goes down again within three
-  hours is left stopped, in case it is what takes the machine down. Permission
+  first, then those that waited on background work, then the ones used last.
+  Nothing is typed into them, so a session that was cut off in the middle of a
+  turn waits at its prompt, unless you chose *Continue*: those are then sent one
+  message to pick up where they left off, which spends tokens with nobody
+  watching. So are the ones that had ended their turn with a background command
+  or subagent still running, which would otherwise wait for it for good. The
+  ones you had archived stay put away, and one that was sandboxed comes back in
+  its sandbox or not at all. A session resumed this way that goes down again
+  within three hours is left stopped, in case it is what takes the machine down. Permission
   modes, the terminal panel's shells and [access to your
   computer](#client-access) do not come back. **Resume interrupted sessions**
   (Preferences → *Token use*) is *Reopen*, the default, *Continue* or *Off*. Either way a

@@ -191,9 +191,10 @@ service's, at start (`apply_saved`) and whenever a client writes
 
 *Resume interrupted sessions* at *Continue* (`continue`, off by default: *Reopen*
 is) is the only path that submits a prompt to a session with nobody asking: after a
-crash or a reboot the service types `crashresume.message` into the sessions that were
-at work, and the turn that follows runs in the session itself, on its model and with
-its tools, not through `headless_argv`. Once per session, never within three hours of
+crash or a reboot the service types `crashresume.message` into the sessions that were at
+work, or had ended their turn with background work still out, and the turn that follows
+runs in the session itself, on its model and with its tools, not through
+`headless_argv`. Once per session, never within three hours of
 the last time Collins acted on it, never behind anything a person did
 (`service/resumer.py`; the rules are in `collins-terminal-tab`). The row's subtitle is
 the disclosure, and the text is reviewed: `tests/test_crashresume.py` pins it whole.

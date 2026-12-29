@@ -3690,8 +3690,8 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "resume_interrupted_sessions": ServiceSetting(
         "string",
         "What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and "
-        "`continue` resume them, and `continue` also sends those that were at work a message to go on, "
-        "which spends tokens with nobody watching.",
+        "`continue` resume them, and `continue` also sends those that were at work, or waiting on "
+        "background work, a message to go on, which spends tokens with nobody watching.",
     ),
     "worktree_new_sessions": ServiceSetting("boolean", "Start new sessions in a git worktree."),
     "clone_directory": ServiceSetting("string", "Where a cloned repository goes by default."),

@@ -1840,13 +1840,21 @@ The `Session` is the service's (spec §3.19). The pieces:
     judge's, and is true in idle sessions too. It reads `size` bytes and no more,
     the length the transcript had before anything was resumed. In doubt a session
     was not working.
+  - `waiting` (`crashresume._Tasks`) is the background commands and subagents started
+    and not over, by the CLI's records of either: two ways to start and four to end,
+    as 2.1.358 writes them. **An end it does not know is an idle session told to go
+    on**, so a new CLI's shapes are worth a look. A dying CLI writes `killed` for the
+    tasks that go with it, which closes none; the note it writes as it is resumed
+    closes them, and lies past `size`. Whatever is left running counts, a dev server
+    too. What Monitor runs does not.
   - `_finish` posts the rows (`_tell`), saves `told`, then removes the plan, so a
     start that dies in between tells nobody twice. With a message open the plan stays
     until that is settled (`_end`), and `told_messages` is saved the same way. `require_box` can refuse after
     that: `_no_box` then says so for that session alone, unless the service stops.
 - **The message** (`continue`; `Resumer._owe`, `_deliver`, `_try_to_send`, `_send`) is
   typed into somebody's agent with nobody watching. An entry is owed one in the step
-  that makes it `resumed` or `running`, off the facts read at the start, and every
+  that makes it `resumed` or `running`, off the facts read at the start (`working`, or
+  `waiting` with an ending of its own to the text), and every
   way of not knowing (no `size`, a reading that took over 60 s, no time in the
   transcript, one over a day old) owes none. A timer of its own, 500 ms, looks at
   each. What to keep:

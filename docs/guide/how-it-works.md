@@ -224,9 +224,9 @@ that dialog has been answered.
   *Auto-renew the Claude login* turns it off.
 - **Interrupted sessions** — with *Resume interrupted sessions* at *Continue*, and
   only then (*Reopen* is the default), a session that a crash or a reboot cut off in
-  the middle of a turn is sent one message to go on: a turn of the session itself,
-  with all it loads, and nobody watching. At most once in three hours for a session
-  ([whom it asks](/guide/service#telling-them-to-go-on)).
+  the middle of a turn, or while it waited on background work, is sent one message to
+  go on: a turn of the session itself, with all it loads, and nobody watching. At most once
+  in three hours for a session ([whom it asks](/guide/service#telling-them-to-go-on)).
 - **Built-in MCP tools** — no run of their own, but every enabled tool's
   definition rides in each session's context, `read_terminal` sends the
   panel's text into the conversation, and a session `start_session` starts

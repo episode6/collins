@@ -264,17 +264,21 @@ default, *Off*, which leaves them all stopped, or *Continue*.
 
 #### Telling them to go on
 
-With *Continue*, the sessions that were in the middle of a turn are resumed and then
-sent one message, which starts a turn: **it spends tokens with nobody watching**, on
-the session's own model. It says that the session was interrupted and when, that
-whatever ran in the background is gone, to look at the real state before repeating
-anything, and to pick up where it left off. It says in its first line that Collins
-typed it. It puts no limit on what the agent does next; permission prompts stop it as
-they always do, the session being resumed with your default permission mode.
+With *Continue*, the sessions that were in the middle of a turn, or had ended it to wait
+on background work, are resumed and then sent one message, which starts a turn: **it
+spends tokens with nobody watching**, on the session's own model. It says that the
+session was interrupted and when, that whatever ran in the background is gone, to look
+at the real state before repeating anything, and to pick up where it left off. It says
+in its first line that Collins typed it. It puts no limit on what the agent does next;
+permission prompts stop it as they always do, the session being resumed with your
+default permission mode.
 
-- **Only those at work.** Not one that had finished its turn, nor one that ended over
-  a day ago. A session you opened yourself after the crash is told too, if you have
-  not said anything to it.
+- **Only those at work, or waiting.** Not one that had finished its turn with nothing in
+  the background, nor one that ended over a day ago. One counts as waiting when a
+  background command or a background subagent it had started had neither reported back
+  nor been stopped, a dev server left running included; its message says how many those
+  were, and to start again what is still needed. A session you opened yourself after the
+  crash is told too, if you have not said anything to it.
 - **Once, and never behind you.** Anything typed into the session, by you or another
   client, any turn it has had since, or closing it, and the message is not sent.
   Having it open in a window is fine; a click into its terminal counts as you.

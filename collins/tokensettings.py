@@ -413,7 +413,7 @@ RESUME_CHOICES = (
 )
 RESUME_SUBTITLE = N_(
     "After a crash or restart of the service's machine. Continue also tells sessions that were "
-    "working to go on, which spends tokens with nobody watching."
+    "working, or waiting on background work, to go on, which spends tokens with nobody watching."
 )
 # When that is, for a service that does not start with its machine: by
 # `service.status`'s `autostart`. Nothing is said where it does, or can't tell.

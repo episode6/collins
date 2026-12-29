@@ -120,7 +120,8 @@ as a plan (`interruptions`) **before** those rows go, and `start_resume`, the la
 step of a start, has a `Resumer` (`service/resumer.py`) work through it: once the
 store has scanned, each session is resumed by the phone's request
 (`ServiceCore.resume_request`, `ask`) with nothing typed, one at a time, 20 at
-most, those that were at work first (`crashresume.transcript_facts`, over the bytes
+most, those that were at work first and then those that waited on background work
+(`crashresume.transcript_facts`, over the bytes
 the transcript had at the start that found it), under the setting
 `resume_interrupted_sessions` (`off`, `reopen`, `continue`). **No session is started before its stamp is on the disk**
 (`auto_resumed`): one resumed by itself less than three hours ago stays stopped.
@@ -128,7 +129,8 @@ the transcript had at the start that found it), under the setting
 opened the session first keeps it. Nor for one that runs no more and that somebody
 resumed since, by what its transcript gained: the last lines of a CLI that was still
 dying (a `tool_result`, a `queue-operation`) are nobody's. **With `continue` those that
-were at work less than a day ago are then told to go on** (`crashresume.message`,
+were at work, or had ended their turn with a background command or subagent still out,
+less than a day ago are then told to go on** (`crashresume.message`,
 `Resumer._deliver`), the one prompt Collins submits with nobody asking, off by
 default: beside the launches, into a box free for two seconds, once
 (`sent` is on the disk before the first key, and a later start sends nothing an
