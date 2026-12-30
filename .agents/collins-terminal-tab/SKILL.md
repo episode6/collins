@@ -1509,7 +1509,7 @@ The `Session` is the service's (spec §3.19). The pieces:
   reads the `Session` directly, on the service), `write {text, mention}`, `switch {model|effort,
   composer_open}`, `send {text, composer_open}` (reply `sent`: now, or
   waiting on a cut, which comes back as `composer resend`), `cut` (reply
-  the cut's `handle`), `cut.cancel`, `draft.restore` (reply `restored`),
+  the cut's `handle`), `cut.cancel`, `composing` (nothing back), `draft.restore` (reply `restored`),
   `mention` (the service builds the reference and the leading space),
   `clear` (served for agents now: the provider's clear keys), `close
   {mode, text, force}`, `close.nudge`, `close.end`, `resolver.arm` (the
@@ -1866,8 +1866,12 @@ The `Session` is the service's (spec §3.19). The pieces:
     failure sends nothing, and only then is a key written. `due` found by a later
     start becomes `unsent: restarted`: a session under the keeper has run on, and an
     adopted record's `turn_seen` and `had_input` start False again.
-  - **Never behind a person.** `turn_seen`, `had_input()` and `closing` of the live
-    record end it at every look, and those know only that pty: what somebody did on
+  - **Never behind a person.** `turn_seen`, `had_input()`, `closing` and `composing`
+    of the live record end it at every look. The last is a client's word (the request
+    `composing`, latched for the record's life): with `composer_on_typing` the first
+    letter typed at the terminal opens the composer, and a docked one takes every key,
+    so the pty hears nothing of a person who writes (`scripts/
+    check_crash_resume_window.py`, with real keys). All four know only that pty: what somebody did on
     one that is gone is in the transcript. Right before the send its length is
     compared with the entry's `size`; one that grew is read on a thread
     (`crashresume.added`'s `somebodys`, for which the lost-task note is nobody's too;
@@ -1884,7 +1888,8 @@ The `Session` is the service's (spec §3.19). The pieces:
   - Typed and no `turn_seen` in 30 s is `not-taken`, told as not asked, and **not
     typed again**: it may have gone into a dialog.
   Tests: `tests/test_resumer.py` (a fake core and clock over a real state),
-  `tests/fixtures/crashresume/`, `scripts/check_crash_resume.py`.
+  `tests/fixtures/crashresume/`, `scripts/check_crash_resume.py`,
+  `scripts/check_crash_resume_window.py`.
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable
   (`AppState.set_pty`) keeps a row per live pty in
   `state.json` (§3.8): kind, session (or `minted` until there is one),

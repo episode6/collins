@@ -279,9 +279,13 @@ default permission mode.
   nor been stopped, a dev server left running included; its message says how many those
   were, and to start again what is still needed. A session you opened yourself after the
   crash is told too, if you have not said anything to it.
-- **Once, and never behind you.** Anything typed into the session, by you or another
-  client, any turn it has had since, or closing it, and the message is not sent.
-  Having it open in a window is fine; a click into its terminal counts as you.
+- **Once, and never behind you.** Anything typed into the session, or begun in its
+  composer, by you or another client, any turn it has had since, or closing it, and the
+  message is not sent. Having it open in a window is fine, a composer that came back
+  with its draft included; opening the composer yourself, or a click into the terminal,
+  counts as you. Two things Collins can't see: a prompt you are still writing in the
+  Claude app on your phone, which counts once it is sent, and one in the composer of a
+  window older than its service.
 - **Not in a loop.** At most once in three hours for a session, a resume by itself
   counted.
 - **Only into an empty prompt.** A session that shows a dialog for three minutes is

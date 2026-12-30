@@ -545,7 +545,9 @@ Enter opens, Esc closes.
   Nothing is typed into them, so a session that was cut off in the middle of a
   turn waits at its prompt, unless you chose *Continue*: those are then sent one
   message to pick up where they left off, which spends tokens with nobody
-  watching. So are the ones that had ended their turn with a background command
+  watching, and none if you have typed into the session by then, or begun to
+  write in its composer (a prompt you are still writing on a phone, in the
+  Claude app, is not seen). So are the ones that had ended their turn with a background command
   or subagent still running, which would otherwise wait for it for good. The
   ones you had archived stay put away, and one that was sandboxed comes back in
   its sandbox or not at all. A session resumed this way that goes down again

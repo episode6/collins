@@ -168,6 +168,7 @@ class ClientSession:
         # (`cli_exited`; PR 605's review, should-fix 5).
         self.cli_seen = False
         self.cut_refusal: str | None = None  # the last `cut` request's refusal msgid (D55)
+        self._composing: int | None = None  # the pty the service was last told is written to (`composing`)
         for name, value in _FIELD_DEFAULTS.items():
             if name == "transcript_path":
                 continue
@@ -478,6 +479,31 @@ class ClientSession:
             return
         fields = {"handle": handle} if handle else {}
         self._ask({"t": "cut.cancel"}, **fields)
+
+    def composing(self) -> None:
+        """Tell the service that a person has begun to write to this session,
+        in the composer, where the pty hears nothing of it: it types nothing
+        by itself into the box from then on. Once per pty and link. Sent ahead,
+        with no wait, on the primary: in order with the keys, and at a person's
+        first one. A service from before the request refuses it, which changes
+        nothing here."""
+        if self.pty is None or self.exited or self._composing == self.pty:
+            return
+        if not apilink.has(protocol.CAP_COMPOSER):
+            return
+        self._composing = self.pty
+
+        def refused(refusal: RequestRefused) -> None:
+            log.info("session %s: composing refused: %s", self.handle, refusal.msgid)
+
+        self._send({"t": "composing", "pty": self.pty}, None, refused)
+
+    def relinked(self) -> None:
+        """The link came back: a person who had begun to write is said again,
+        since the service may be another one, or never have heard."""
+        if self._composing is not None:
+            self._composing = None
+            self.composing()
 
     def restore_draft(self, text: str) -> bool:
         """Whether *text* went back into the CLI's box; False leaves it to

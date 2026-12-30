@@ -379,6 +379,46 @@ def test_the_cut_is_begun_and_called_off_by_handle(mirror):
     assert session.begin_cut() == "cut-4" and session.cut_refusal is None
 
 
+def test_a_person_who_writes_is_said_once_per_pty_and_link(mirror):
+    session, client = mirror
+    word = {"t": "composing", "pty": 7}
+    session.relinked()
+    assert client.sent == []  # nobody has
+    session.composing()
+    session.composing()
+    assert client.sent == [word]
+    assert session.touched is False  # it puts nothing in the box
+    session.relinked()  # another service maybe, which nobody has told
+    session.composing()
+    assert client.sent == [word, word]
+    session.pty = 8
+    session.composing()
+    assert client.sent[2:] == [{"t": "composing", "pty": 8}]
+    session.exited = True
+    session.relinked()
+    session.composing()
+    assert len(client.sent) == 3
+
+
+def test_a_service_that_does_not_know_who_writes_is_not_asked_again(mirror):
+    session, client = mirror
+    client.refuse.add("composing")
+    session.composing()
+    client.land()
+    session.composing()
+    assert client.sent == [{"t": "composing", "pty": 7}]
+
+
+def test_nobody_is_said_to_write_before_there_is_a_pty(mirror):
+    session, client = mirror
+    session.pty = None
+    session.composing()
+    assert client.sent == []
+    session.pty = 7
+    session.composing()
+    assert client.sent == [{"t": "composing", "pty": 7}]
+
+
 def test_a_draft_goes_back_through_the_service(mirror):
     session, client = mirror
     client.replies["draft.restore"] = {"restored": True}
@@ -433,6 +473,7 @@ def test_with_no_family_the_session_sends_none_of_their_requests(mirror, no_fami
     session, client = mirror
     assert session.begin_cut() is None
     session.cancel_cut()
+    session.composing()
     session.request_update(True)
     session.relocate_transcript("/x")
     session.set_transcript_path("/x")

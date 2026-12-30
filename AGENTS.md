@@ -134,7 +134,8 @@ less than a day ago are then told to go on** (`crashresume.message`,
 `Resumer._deliver`), the one prompt Collins submits with nobody asking, off by
 default: beside the launches, into a box free for two seconds, once
 (`sent` is on the disk before the first key, and a later start sends nothing an
-earlier one owed), and never behind a person: input, a turn or a close ends it, and
+earlier one owed), and never behind a person: input, a turn, a close or a person
+writing in a window's composer (`composing`, below) ends it, and
 so does a transcript that gained a word of anybody's, the CLI's note on a lost task
 not being one (`crashresume.added`). A session somebody else opened is told too, and its message
 stamped as a launch is, so nothing is done to a session twice in three hours. A stop
@@ -435,7 +436,11 @@ lightbox). Its session is the mirror `clientsession.ClientSession`
 round trip, and the requests the tab makes (`prompt`, `write`, `switch`,
 `send`, `cut`, `draft.restore`, `close`, ...); `apply(event)` turns the
 fields that moved into the tab's GObject signals, and every old name on the
-tab forwards to it. Each panel shell is a `PanelTerminal`, a `ClientTerminal`
+tab forwards to it. **What a person writes in the composer reaches the pty only when
+it is sent**, so the tab says that somebody does (`composing`, once per pty and link:
+the composer opened by hand, or its text changed by anything but the window's own
+sets), and the service types nothing by itself into that session from then on
+(`SessionRecord.composing`). Each panel shell is a `PanelTerminal`, a `ClientTerminal`
 over a service pty of kind `shell` (a sandboxed one spawned by the service
 on its box's plan), its text, foreground and cwd read on the service
 (`pty.info`, `pty.capture`), its history written by the service from the
