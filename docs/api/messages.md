@@ -283,9 +283,9 @@ Plain shells beside a session, and their history. How long a shell lives is in [
 
 ### Family `composer`: The composer
 
-Lifting the text out of the CLI's input box and putting it back, switching the model or effort, and mentioning a file.
+Lifting the text out of the CLI's input box and putting it back, switching the model or effort, and mentioning a file. When a client says `composing` is in [A prompt being written](./sessions#a-prompt-being-written).
 
-**Message types:** `switch`, `send`, `mention`, `cut`, `cut.cancel`, `draft.restore`, `composer`
+**Message types:** `switch`, `send`, `mention`, `cut`, `cut.cancel`, `composing`, `draft.restore`, `composer`
 
 **`session` fields:** `entered`, `foreign_paste`, `prompt_block`
 
@@ -930,6 +930,24 @@ Family: `composer` · Level 3
 | --- | --- | --- |
 | `pty` | integer, 1–2^32 − 1 | required |
 | `handle` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
+
+**Reply fields (on `ok: true`)**
+
+No fields.
+
+### `composing`
+
+A person has begun to write to this session at this client, in a box of the client's own: nothing of it has reached the pty. A client says it once per pty and connection, and never for text it put in that box by itself.
+
+Family: `composer` · Level 3
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `pty` | integer, 1–2^32 − 1 | required |
 
 **Reply fields (on `ok: true`)**
 

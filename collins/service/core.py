@@ -2141,6 +2141,12 @@ class ServiceCore:
         record.set_composer_open(False)
         return protocol.reply(message.id)
 
+    def _req_composing(self, message: protocol.Message, client: Client) -> dict:
+        """A person writes to the session at a client, where its pty hears
+        nothing of it: remembered for the resumer, which then types nothing."""
+        self._record(message).set_composing()
+        return protocol.reply(message.id)
+
     def _req_draft_restore(self, message: protocol.Message, client: Client) -> dict:
         record = self._record(message)
         record.set_composer_open(False)

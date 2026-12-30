@@ -896,6 +896,12 @@ def check_composer(run: Run, client: apiclient.Client, notes: list[str]) -> None
         client.call("write", pty=s.pty, text=text)
         if not client.wait_until(lambda: s.facts().get("takes_prompt") is False, 5.0):
             raise CheckFailed("takes_prompt stayed true with text in the box")
+        # "A prompt being written": answered for a session's pty, as often as it
+        # is said, and it types nothing and clears nothing.
+        for _ in range(2):
+            reply = client.call("composing", pty=s.pty)
+            if not reply.ok:
+                raise CheckFailed(f"composing: {reply.describe()}")
         since = len(client.events)
         reply = client.call("cut", pty=s.pty)
         if not reply.ok or not reply.get("handle"):
@@ -1171,7 +1177,7 @@ def run_families(run: Run) -> None:
         ("shells", "a session put away takes its shells with it", check_shells_put_away),
         ("shells", "panel.list and the ordinals", check_shell_list),
         ("shells", "a command in a shell of a session no client shows", check_shell_unseen),
-        ("composer", "cut, draft.restore, send on the fake's box", check_composer),
+        ("composer", "composing, cut, draft.restore, send on the fake's box", check_composer),
         ("env", "env.get, env.set, and what a session's terminals find", check_env),
         ("web", "web.status, and that its parts agree", check_web),
         ("web", "web.pair, refused with nothing listening", check_web_pair),

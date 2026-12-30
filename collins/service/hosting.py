@@ -275,6 +275,10 @@ class SessionRecord:
         self.cuts: dict[str, CutSink] = {}
         self._chain: CutSink | None = None  # the cut whose chain the session runs now
         self._composer_open = False  # the last word a request carried
+        # A person has begun to write to this session in a client's composer,
+        # which its pty hears nothing of (`composing`). For good, and this
+        # record's alone: a new one, an adopted one included, starts at False.
+        self.composing = False
         self._shown_prs: list[prstatus.PullRequest] = []
         # The PR records this record last saved while no client had the
         # session's tab (`_save_prs`), None while one has it: the tab's
@@ -724,6 +728,9 @@ class SessionRecord:
 
     def set_composer_open(self, flag: bool) -> None:
         self._composer_open = bool(flag)
+
+    def set_composing(self) -> None:
+        self.composing = True
 
     def shown_prs(self) -> list[prstatus.PullRequest]:
         return self._shown_prs

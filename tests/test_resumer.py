@@ -98,6 +98,14 @@ class Session:
     def takes_prompt(self):
         return self.record.cli_ever_ran and self.box
 
+    @property
+    def composing(self):  # the record's, set here as the others are
+        return self.record.composing
+
+    @composing.setter
+    def composing(self, flag):
+        self.record.composing = flag
+
     def inject_prompt_unfocused(self, text):
         self.core.sent.append((self.core.clock.now / 1000, self.session_id, text))
         self.core.sent_on_disk.append(messages(on_disk(self.core)["interruptions"][APP]))
@@ -170,7 +178,9 @@ class Core:
     def spawn(self, session_id, sandboxed=False) -> int:
         pty = 100 + len(self.sessions) + len(self.closed) * 50
         session = Session(self, session_id, sandboxed)
-        record = session.record = SimpleNamespace(pty_id=pty, session=session, cli_ever_ran=False)
+        record = session.record = SimpleNamespace(
+            pty_id=pty, session=session, cli_ever_ran=False, composing=False
+        )
         self.sessions[pty] = record
         self.ptys.ptys[pty] = object()
         if self.up_after is not None:
@@ -1194,11 +1204,12 @@ def test_one_that_somebody_opened_first_is_asked_on_the_same_terms(going_on, the
     assert rig.settled == {1: "sent"} and rig.core.told == [ASKED_1]
 
 
-@pytest.mark.parametrize("did", ["touched", "turn_seen", "closing"])
+@pytest.mark.parametrize("did", ["touched", "turn_seen", "composing", "closing"])
 @pytest.mark.parametrize("state", ["resumed", "running"])
 def test_never_behind_a_person(going_on, did, state):
-    """They typed something, or had a turn by a road the pty never sees, or are
-    closing it: at the last look before it would have been typed."""
+    """They typed something, or had a turn by a road the pty never sees, or write
+    in a window's composer, which it never sees either, or are closing it: at the
+    last look before it would have been typed."""
     rig = going_on
     rig.plan(rig.owed(1))
     rig.start(found_now=True)
@@ -1652,8 +1663,8 @@ def test_one_that_grows_while_it_is_read_is_waited_for_anew(grows):
 
 
 @pytest.mark.parametrize("became, said", [
-    ("touched", "somebody"), ("turn_seen", "somebody"), ("closing", "somebody"), ("over", "ended"),
-    ("off", "setting"),
+    ("touched", "somebody"), ("turn_seen", "somebody"), ("composing", "somebody"), ("closing", "somebody"),
+    ("over", "ended"), ("off", "setting"),
 ])
 def test_what_became_true_during_the_reading_wins(grows, became, said):
     rig = grows
