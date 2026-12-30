@@ -683,8 +683,8 @@ way for the watch to end, or a new flow that types a CLI into a shell one
 has left, has to tell the host too. *Restart to apply* does not: detached
 between the CLI's exit and the resume, its shell is closed and the row
 stays resumable. The one window left: an attach aimed at a pty being
-closed this way is refused and falls back to a resume. The tab's `destroy` also detaches (no longer `release_pty`): a
-window that closes for real leaves its sessions running. **Opening a
+closed this way is refused and falls back to a resume. A window that closes
+for real leaves its sessions running, and its tabs attached until the app goes. **Opening a
 running session attaches** (D31): `open_session` asks `store.pty_for(id)`
 and, while that pty's CLI still runs (`pty.info`'s `running_command`; a shell-only pty is resumed over, which the service takes by closing it), builds `TerminalTab(attach_pty=…)`, which reads the pty's grid
 (`pty.info` `cols`/`rows`, so the attach paints at the pty's own size and
@@ -794,6 +794,35 @@ loop (*Restart Service*: `connection.stop_service` SIGTERMs the socket's
 peer, found by `SO_PEERCRED`, then `start_local` again; *Quit*); on a
 reconnect the manager goes to `mismatch` and `App._on_protocol_mismatch`
 asks over the window.
+
+### A tab that goes is freed
+
+By reference count, in the close itself, with its dock, its editor, its terminals and
+its `Adw.TabPage` (`check_widget_leak_tab.py`: `session_switch`, `tab_move`), so
+nothing may count on a tab that was put away. Three calls end one, all from
+`MainWindow._on_close_page`, in this order:
+
+1. `detach_pty` or `release_pty`, and `detach_panel_ptys` or `release_panel_ptys`:
+   **what becomes of what runs.** Between them the layout, the panel history, the
+   editor's state and the drafts are saved.
+2. **`TerminalTab.retire()`**: what it subscribed to outside itself. The dock
+   (`page_retired`, the sizers' flush), the editor's watches, `SandboxChip.shutdown`,
+   the bare names' `fs.watch`, the diff marks' listener (the marks stay), the PR
+   hub, the re-ask on reconnect, its timers. It ends no process and touches no
+   widget. A tab dropped before it has a page (`attach_refused`) gets it from the
+   window too, after `detach_pty`. **Never for a handover** between windows. A new subscription on something
+   that outlives the tab (a hub, the link, `remotefiles.watcher()`, a style manager)
+   is dropped there; there is no `destroy` handler to fall back on, and a closed
+   window's tabs get neither call.
+3. The page is detached: `_on_page_detached` cuts the window's own wiring
+   (`_unwire_tab`), whose handlers name the page. A dict or a set of pages a window
+   keeps loses the page there too (`_menu_page` was one that did not).
+
+What a tab started and has to finish goes on without it: a request already sent is
+the service's; a write to GitHub, `collins-pull-requests` (*A page that closes*). An
+upload that lands after its tab went types nothing, and the draft is what the box
+held as it closed. The terminal's `term` actions sit on the box its menu lands on
+(`contextmenu`), not on the VTE.
 
 ## Footer and chrome
 
@@ -912,7 +941,7 @@ right-click whose menu is built on it), and None is never remembered
 while the link was down or the service stalled, arms one re-ask on the
 next reconnect (`_arm_checkout_reask`, `remotefiles.Watcher.on_reset`, the
 `_RootNameLinks` idiom; disarmed when the answer lands, when the screen
-goes at Send and on destroy): without it a project whose default is off
+goes at Send and in `retire`): without it a project whose default is off
 never showed its box for the screen's life, since no Send there asks
 (the review's should-fix 1; `check_new_chat.py` drives it with a
 `watcher().reset()`). The new-chat screen builds its
@@ -1399,7 +1428,7 @@ commands running *here* for a session it ends first:
   — `Session.begin_close` — and a budget that runs out comes back as a
   `close` event the window answers), detaches and closes its `PtyClient`:
   closing a tab ends the session (D12). `TerminalTab.detach_pty()` is
-  *Detach*'s and a destroyed tab's: the pty runs on.
+  *Detach*'s: the pty runs on. Both are followed by `TerminalTab.retire()`.
   `App.do_shutdown` lets go of what panel shells a window still has
   (`close_panel_ptys`, by the same rule as a detach; none after a quit that
   closed its windows) and closes the link; the ptys live on (§3.10) and the

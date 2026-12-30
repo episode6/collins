@@ -38,7 +38,8 @@ levels); it keeps its own end slot on the tab.
   `attachments`, `git`), `page_title()`, `page_icon()`, `grab_page_focus()`,
   `page_busy()` (busy → the X confirms), `apply_settings(
   dict)`, optional `page_closed()` (a real close, not a transfer — last chance
-  to rescue state) and `holds_escape()` (keep Escape from the maximize
+  to rescue state), optional `page_retired()` (the whole tab goes and this page
+  was not closed: *What a page's free may not do*) and `holds_escape()` (keep Escape from the maximize
   restore). Pages may emit `bell` and `shell-exited`; the strip wires those on
   `page-attached` and unwires on `page-detached`, so they follow a page moved
   with `Adw.TabView.transfer_page`. Strip signals: `empty`, `bell`,
@@ -436,7 +437,7 @@ the glue, as the tab's.
   attachment moves. A pty adopted with no row (`Pty.unrecorded`, in its row from
   then on) is never judged: it may be an agent.
 - **What the window ends** (`MainWindow._on_close_page`): a detach
-  (`_detached_pages`) and a widget destroyed with its window detach the shells
+  (`_detached_pages`) detaches the shells
   (`TerminalTab.detach_panel_ptys`), every other close ends them
   (`release_panel_ptys`, found ones no page shows yet included). For a session
   whose agent left by itself that is the only thing that does.
@@ -538,7 +539,24 @@ page goes (held by `shell_move`, `local_close` and `check_panel_survives.py`):
 
 Each end is said by somebody: `page_closed` from the strip's close funnel, or the
 tab's `release_panel_ptys` / `detach_panel_ptys` (which end the Local terminals
-too). Nothing may rely on the free, whose moment is anybody's to move. One road
+too). Nothing may rely on the free, whose moment is anybody's to move.
+
+**When the whole tab goes, no page is closed**: the strip's funnel never runs.
+`TerminalTab.retire()` calls `PanelDock.retire()`, which first has every sizer say
+the size it was still waiting to announce (`PanedSizer.flush`; the capture of the
+layout does so too, or a divider let go of within half a second of the switch would
+be lost with its tab), then calls the optional **`page_retired()`** on every page,
+a stowed and a maximized one included: let go of what outlives you (the PR page the
+hub and the style manager, the git page its `git.watch` and the style manager), **end
+nothing**. `PanelTerminal` and `LocalTerminal` have none, on purpose: whether their
+shell runs on was settled before. A page whose `page_closed` drops a subscription
+has both, `page_closed` calling `page_retired`. A tab handed to another window is
+not retired; `MainWindow._adopt_page` tells the tab (`moved_to_window`), whose dock
+arms a maximized page's focus trap on the window it is in now.
+
+`docktree`'s nodes know their parent weakly: a strong one made the tree a cycle,
+and every strip with its terminals waited for the collector. The dock's
+`_max_host` is above it and weak too. One road
 says nothing at all: a window closed with no tab to drain leaves its shells
 attached until the app goes.
 

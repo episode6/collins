@@ -381,6 +381,12 @@ Feature-specific traps live in the feature skills; these are the general ones.
   `g_object_ref`: taken inside `gtk_widget_unparent`, where the window notes what
   the focus went with, and in the moves that were freed given back by the next
   `set_focus`).
+- **libadwaita keeps the child of an `Adw.TabView` page that left with the window's
+  focus in it** (1.9.1): transferred to another tab view, or closed while it is the
+  selected page, one reference stays for good (`vtemove.py` in the spec's assets, with a
+  plain button; the same button taken out of a plain box is freed). The focus put on
+  None **first** frees it; after is too late. `MainWindow._take_keyboard_from` does it,
+  and never before a close that may be called off.
 - **A raised exception that a frame of its own traceback still names is a
   cycle**: `raise value` where `value` is a local. Every widget whose method is on
   that stack, or holds one that is, waits for the collector. Drop the local in a
@@ -393,10 +399,10 @@ Feature-specific traps live in the feature skills; these are the general ones.
   closed git page (100 hunks: 22,000 objects and 34 MB before), the hunks a
   reload drops, the git page's commit and list dialogs, every other panel page
   (a pull request, a shell, a Local terminal, the composer's and the
-  attachments') and the strip its last page leaves. The editor of a tab put away
-  and the tab itself stay for good.
-  `PENDING` in `scripts/widgetleak.py` is the list; each PR of
-  `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
+  attachments') and the strip its last page leaves, a file closed in the editor,
+  and a session's tab with all of these in it. `PENDING` in
+  `scripts/widgetleak.py` is empty and asserted so. A closed window is not
+  freed. The tab guard and the dock's
   record of the last page in front hold nothing any more.
 - On Python 3.14 a young collection does not free young garbage in such a
   cycle at once (twenty collections freed none, two hundred all): a test

@@ -894,3 +894,40 @@ def test_a_gh_request_that_raises_settles_failed(monkeypatch):
     )
     assert deferred.settled
     assert deferred.reply["error"] == protocol.ERROR_FAILED
+
+
+def test_a_reread_asks_again_by_the_session_s_id(hub, monkeypatch):
+    """What a pull-request action leaves to do, with no tab in it: the list
+    is asked for off the main loop and laid over what is there by then."""
+    _feed, wire, mirror, _signals = connect(hub)
+    ran = []
+
+    class Now:
+        def __init__(self, target, **_kw):
+            self.start = lambda: (ran.append("worker"), target())
+
+    monkeypatch.setattr(remoteprs.threading, "Thread", Now)
+    monkeypatch.setattr(
+        remoteprs.GLib, "idle_add", lambda f, *args, priority: (ran.append(priority), f(*args))
+    )
+
+    def resync(prs):
+        hub.attach("s0", [_pr(2)])  # while it ran
+        return [_pr(pr.number, "Merged") for pr in prs]
+
+    monkeypatch.setattr(remoteprs, "resync", resync)
+    mirror.reread("s0")
+    assert ran == ["worker", remoteprs.GLib.PRIORITY_DEFAULT]
+    assert _listed(mirror) == _listed(hub) == [(1, "Merged"), (2, None)]
+    ran.clear()
+    wire.calls.clear()
+    mirror.reread("unknown")  # a session with none: nothing to ask
+    assert not ran and not wire.calls
+
+    def refused(_prs):
+        raise ValueError("prs: too long")
+
+    monkeypatch.setattr(remoteprs, "resync", refused)
+    mirror.reread("s0")  # a list the protocol won't carry: the saved one stands
+    assert ran == ["worker"]
+    assert _listed(mirror) == [(1, "Merged"), (2, None)]

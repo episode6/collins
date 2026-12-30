@@ -989,26 +989,22 @@ class GitPage(Adw.Bin):
     def page_closed(self) -> None:
         """The tab is really closing: every read in flight orphaned, the
         monitors dropped, then on_closed(self)."""
-        self._shutdown()
+        self.page_retired()
         self._on_closed(self)
 
-    def _shutdown(self) -> None:
-        """The page is done for good: no more reads, every reply in flight
-        orphaned, the monitors dropped. Idempotent — the strip's close
-        funnel and the widget's dispose can each be the first to say so."""
-        if getattr(self, "_closing", True):  # a dispose can find a half-built page
+    def page_retired(self) -> None:
+        """The page is done for good, closed or gone with its tab: no more
+        reads, every reply in flight orphaned, the monitors dropped.
+        Idempotent. Never from the widget's dispose, which can come from the
+        collector and may send no request."""
+        if self._closing:
             return
         self._closing = True
         self._gen += 1
         self._drop_watch()
-        dark_id = getattr(self, "_dark_id", 0)
-        if dark_id:
-            Adw.StyleManager.get_default().disconnect(dark_id)
+        if self._dark_id:
+            Adw.StyleManager.get_default().disconnect(self._dark_id)
             self._dark_id = 0
-
-    def do_dispose(self) -> None:
-        self._shutdown()
-        Adw.Bin.do_dispose(self)
 
     def _on_unrealize(self, *_args) -> None:
         """Unrealized: the tab closed, or the page is being re-parented (a

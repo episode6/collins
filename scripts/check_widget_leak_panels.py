@@ -44,6 +44,7 @@ from gi.repository import Gdk, Gtk
 
 from collins import apilink, contextmenu, paneldnd, prdetail, prstack
 from collins.attachrecords import Attachment
+from collins.panelstrip import holds_focus
 
 # The classes that are gone by reference count alone, per scenario.
 TOPS = {
@@ -71,6 +72,9 @@ def pr_close(win, tracked, _round):
 
 
 def shell_close(win, tracked, _round):
+    """With the keyboard in it, as whoever closes one has: libadwaita keeps the
+    child of a tab page that left with the window's focus in it, until the focus
+    is put somewhere."""
     tab = tab_of(win, A)
     shell = tab.open_panel_shell()
     yield from until(lambda: shell.pty_id is not None)
@@ -79,6 +83,9 @@ def shell_close(win, tracked, _round):
     strip = tab._dock._strip_of(shell)
     tracked.track_tree(strip)
     strip._close_ok.add(strip._find_page(shell))  # no question about what it runs
+    shell.grab_page_focus()
+    yield 100
+    check_quietly(holds_focus(shell), "shell_close: the keyboard is in the shell")
     gc.disable()
     tab._dock.close_page(shell)
     shell = strip = None

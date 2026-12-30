@@ -52,6 +52,7 @@ CONVERTED = (
     "modelmenu.py",
     "newchatview.py",
     "remotefiles.py",
+    "terminal.py",
 )
 
 # A strong site that is right, with the reason: (module, function, what) as the
@@ -72,10 +73,11 @@ SET_PARENT_OK: dict[tuple[str, str, str], str] = {
     ("diffview.py", "_SplitPane.__init__", "set_parent"): "its two sides, unparented when it is disposed of",
     ("ptyclient.py", "PinBox.__init__", "set_parent"): "its one child, unparented when it is disposed of",
     ("prview.py", "_WrapRow.append", "set_parent"): "its buttons, unparented when it is disposed of",
+    ("terminal.py", "PrChipRow.set_chips", "set_parent"): "its chips, unparented when it is disposed of",
     ("contextmenu.py", "popup_at", "set_parent"): "the popover, on its box: this is the one place",
     ("contextmenu.py", "popup_from", "set_parent"): "the popover, on its box: this is the one place",
 }
-SET_PARENT_OK_CALLS = 6
+SET_PARENT_OK_CALLS = 7
 
 
 def test_no_strong_handler_in_a_converted_module():
@@ -273,6 +275,6 @@ def test_a_site_is_named_by_its_module_its_function_and_what_it_is():
 
 def test_the_walker_reads_the_modules_it_is_named():
     """Of a module nobody has converted yet it has something to say."""
-    assert ("terminal.py", "TerminalTab.__init__") in {
-        (site.module, site.function) for site in weak_handlers.strong_sites(("terminal.py",))
+    assert ("window.py", "MainWindow.__init__") in {
+        (site.module, site.function) for site in weak_handlers.strong_sites(("window.py",))
     }

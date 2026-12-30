@@ -162,6 +162,13 @@ class PanedSizer(GObject.Object):
         self._emit_key = key
         self._emit_source = GLib.timeout_add(500, weakly.callback(self._emit_size_changed))
 
+    def flush(self) -> None:
+        """Announce a size whose debounce is still running now: the tab it
+        belongs to is going, or its layout is being saved."""
+        if self._emit_source is not None:
+            GLib.source_remove(self._emit_source)
+            self._emit_size_changed()
+
     def _emit_size_changed(self) -> bool:
         self._emit_source = None
         key = self._emit_key

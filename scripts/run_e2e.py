@@ -94,7 +94,7 @@ CHECK_SECONDS = {
     "check_single_tab.py": 25.3,
     "check_pr_refresh_on_finish.py": 23.5,
     "check_start_session_headless.py": 23.3,  # 12 s of it a deadline
-    "check_widget_leak_tab.py": 27.5,
+    "check_widget_leak_tab.py": 53.0,
     "check_prefs_web.py": 21.9,
     "check_welcome.py": 19.7,
     "check_start_session_worktree.py": 19.1,

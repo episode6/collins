@@ -226,7 +226,7 @@ class EditorPane(Gtk.Box):
 
         style_manager = Adw.StyleManager.get_default()
         self._dark = style_manager.get_dark()
-        weakly.connect(style_manager, "notify::dark", self._on_style_changed)
+        self._dark_id: int | None = weakly.connect(style_manager, "notify::dark", self._on_style_changed)
 
         self._banner = Adw.Banner()
         self.append(self._banner)
@@ -1518,7 +1518,8 @@ class EditorPane(Gtk.Box):
 
     def shutdown(self) -> None:
         """The pane's tab is closing for good: every file's watch on the
-        service is dropped (`TerminalTab.release_editor`). Without this
+        service is dropped, and the style manager hears no more for it
+        (`TerminalTab.release_editor`). Without this
         the watches, and through their listener the pane and its buffers,
         would live as long as the module's watcher. A read or write still
         in flight lands on `_shut` and installs nothing."""
@@ -1527,6 +1528,9 @@ class EditorPane(Gtk.Box):
             self._unwatch(opened)
             self._cancel_preview_redraw(opened)
         self._watched.clear()
+        if self._dark_id is not None:
+            Adw.StyleManager.get_default().disconnect(self._dark_id)
+            self._dark_id = None
         self._tree.shutdown()  # the tree's directory watches (PR-2.4)
 
     def _check_external(self, opened: _OpenFile, event: dict) -> None:

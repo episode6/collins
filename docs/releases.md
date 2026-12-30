@@ -108,7 +108,11 @@ downloads of each version, see the
   request, terminal and panel it had closed, every hunk a reload had replaced and
   the sidebar's old rows for as long as it ran: about 34 MB for each git page with
   a hundred hunks. They are freed as they go, and so is each file closed in the
-  editor.
+  editor and each session you switch away from, whose tab used to stay in memory
+  with its terminal, its editor and its panels.
+- ***Merge and archive* archives after a switch, too.** Going to another session
+  while GitHub was still merging left the merged session where it was. It is
+  archived now, with the questions and the Undo of any other archive.
 - **A fork is a session of its own.** Forking a session now gives the fork its
   ID from the start (with a Claude Code that has `--session-id`), so its tab,
   row, title, drafts and pull requests are its own from its first prompt on,

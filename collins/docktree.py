@@ -17,6 +17,7 @@ existing one.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Iterator
 
 # Where a new leaf lands relative to the one being split, mapped to the
@@ -30,22 +31,36 @@ _SIDES: dict[str, tuple[str, bool]] = {
 }
 
 
-class Leaf:
+class _Node:
+    """A node knows the split it is in and does not keep it: the tree is held
+    from its root, and a dock that goes takes its strips with it at once, not
+    when the collector comes by."""
+
+    _parent: weakref.ref[Split] | None = None
+
+    @property
+    def parent(self) -> Split | None:
+        return self._parent() if self._parent is not None else None
+
+    @parent.setter
+    def parent(self, split: Split | None) -> None:
+        self._parent = weakref.ref(split) if split is not None else None
+
+
+class Leaf(_Node):
     """A tree leaf holding one opaque *value*."""
 
     def __init__(self, value: object) -> None:
         self.value = value
-        self.parent: Split | None = None
 
 
-class Split:
+class Split(_Node):
     """A fixed-orientation binary split of two child nodes."""
 
     def __init__(self, orientation: str, a: Leaf | Split, b: Leaf | Split) -> None:
         self.orientation = orientation
         self.a = a
         self.b = b
-        self.parent: Split | None = None
         a.parent = self
         b.parent = self
 
@@ -186,8 +201,7 @@ class DockTree:
         sibling = parent.sibling_of(leaf)
         self._replace(parent.parent, parent, sibling)
         leaf.parent = None
-        # Its children too: it named the leaf and the leaf named it, and the
-        # strip in there would stay until the collector came by.
+        # Emptied: its caller's hold on it is none on the strip in there.
         parent.parent = parent.a = parent.b = None
         return parent, sibling
 

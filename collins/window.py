@@ -88,6 +88,7 @@ from .keybindingsdialog import KeyboardBindingsDialog
 from .licenses import legal_sections
 from .models import SessionItem
 from .notifycenter import Notification, NotificationCenter, sound_display_name
+from .panelstrip import holds_focus
 from .prefs import PreferencesDialog
 from .providers import SessionOptions, get_provider
 from .prstatus import from_records, newest_title
@@ -788,9 +789,10 @@ class MainWindow(Adw.ApplicationWindow):
             # The user insisted mid-drain: any tabs still alive skip the
             # per-tab drain, so capture their panel histories and state now
             # (a no-op for tabs that already drained through _on_close_page).
-            # A plain Quit lands here too: every tab still open detaches as
-            # the window goes (TerminalTab.detach_pty on destroy) — except
-            # an unstarted thread, which has nothing to keep (quitrules).
+            # A plain Quit lands here too: every tab still open leaves its
+            # session running, and stays attached to it until the app goes,
+            # since nothing closes its page — except an unstarted thread,
+            # which has nothing to keep (quitrules).
             self._release_all_editor_windows()
             self._save_panel_data()
             self._persist_last_session()
@@ -825,8 +827,9 @@ class MainWindow(Adw.ApplicationWindow):
             # otherwise every abandoned New Session would be a CLI left in
             # the service), and so does a tab whose CLI has exited: a shell
             # alone is no session to leave running. The rest — a spawn or
-            # attach whose CLI is still coming up among them — detach as
-            # the window goes, their sessions running on (quitrules).
+            # attach whose CLI is still coming up among them — are left
+            # running (quitrules), and attached until the app goes: nothing
+            # closes their pages, so nothing says `retire` to them either.
             for tab in self._terminal_tabs():
                 fate = self._quit_fate(tab, behavior)
                 if fate == quitrules.RELEASE:
@@ -2781,6 +2784,7 @@ class MainWindow(Adw.ApplicationWindow):
         )
         if tab.attach_refused:
             tab.detach_pty()
+            tab.retire()  # it never gets a page to close
             return None
         tab.find_live_shells()  # by its pty: such a session has no saved layout
         page = self._add_tab(
@@ -2942,6 +2946,7 @@ class MainWindow(Adw.ApplicationWindow):
                 # It ended between the sidebar's word and the click: resumed
                 # instead, as any session with no pty is.
                 tab.detach_pty()
+                tab.retire()
                 tab = None
         if tab is None:
             tab = TerminalTab(
@@ -4013,9 +4018,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._tab_wiring[page] = _TabWiring(handlers, controllers)
 
     def _unwire_tab(self, page: Adw.TabPage) -> None:
-        """Undo _wire_tab: the page's tab stops talking to this window. Only
-        the handover path calls this — a closing tab is destroyed with its
-        wiring, and _on_page_detached drops the record."""
+        """Undo _wire_tab: the page's tab stops talking to this window, which
+        it is leaving for another (`hand_over_page`) or for good
+        (`_on_page_detached`): the wiring names the page, and a page that is
+        named is not freed. A no-op the second time."""
         wiring = self._tab_wiring.pop(page, None)
         if wiring is None:
             return
@@ -4604,9 +4610,10 @@ class MainWindow(Adw.ApplicationWindow):
             page.disconnect(handler)
         # Closed or dragged to another window either way: this window's
         # per-page trackers are done with it. (A handover has already taken
-        # copies of the ones the destination keeps, and unwired the tab —
-        # this pop finds nothing left for it.)
-        self._tab_wiring.pop(page, None)
+        # copies of the ones the destination keeps, and unwired the tab.)
+        self._unwire_tab(page)
+        if self._menu_page is page:  # the last one a tab's menu was opened on
+            self._menu_page = None
         self._cancel_new_chat_save(page)
         self._call_off_new_chat_send(page)
         self._discarding_drafts.discard(page)
@@ -6655,8 +6662,8 @@ class MainWindow(Adw.ApplicationWindow):
         it — from this window to *target*.
 
         The widget is reparented by `Adw.TabView.transfer_page`, so the PTY
-        never learns it happened (destroying the widget is what would kill the
-        child; see terminal.py). What has to be redone is the *bookkeeping*:
+        never learns it happened (and nothing here is `TerminalTab.retire`,
+        which is for a tab that goes for good). What has to be redone is the *bookkeeping*:
         the tab's signals are bound to this window's handlers and its watches
         are keyed per page here, so this window unwires and forgets the page,
         the destination adopts the watches as they stand and wires the tab up
@@ -6689,6 +6696,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._menu_page = None
         if session_id and self._pages.get(session_id) is page:
             self._pages.pop(session_id)
+        self._take_keyboard_from(page)
         self.tab_view.transfer_page(page, target.tab_view, target.tab_view.get_n_pages())
         # _on_page_detached ran on the way out: the per-page watches are gone
         # from here, the polls are resized, and the sidebar's own trackers are
@@ -6699,6 +6707,16 @@ class MainWindow(Adw.ApplicationWindow):
         self._sync_window_title()
         target._adopt_page(page, carried, pop_out_editor=popped_out)
 
+    def _take_keyboard_from(self, page: Adw.TabPage) -> None:
+        """*page* is about to leave its tab view: libadwaita's (1.9.1) keeps
+        for good the child of a page that was transferred, or closed as the
+        selected one, with the window's focus in it, here the tab with its
+        terminal's scrollback. Never before a close that may be called off. The
+        page that comes forward gets the keyboard as every page does
+        (`_focus_terminal_soon`)."""
+        if holds_focus(page.get_child()):
+            self.set_focus(None)
+
     def _adopt_page(
         self, page: Adw.TabPage, carried: _CarriedPage, pop_out_editor: bool = False
     ) -> None:
@@ -6706,6 +6724,8 @@ class MainWindow(Adw.ApplicationWindow):
         hand_over_page): its watches carry on where they left off, and the tab
         is wired to this window as if it had been opened in it."""
         tab = page.get_child()
+        if isinstance(tab, TerminalTab):
+            tab.moved_to_window()
         if carried.base_title is not None:
             self._base_titles[page] = carried.base_title
         if carried.local_title:
@@ -7116,7 +7136,7 @@ class MainWindow(Adw.ApplicationWindow):
                 tab.detach_panel_ptys()
             else:
                 tab.release_panel_ptys()
-            tab.release_editor()
+            tab.retire()  # last: everything above still asks the tab something
         session_id = self._session_id_of(page)
         if session_id:
             # Only if this page is the one actually bound to the session.
@@ -7130,6 +7150,7 @@ class MainWindow(Adw.ApplicationWindow):
             # service re-reads that list itself when the session's pty exits
             # while the list still names it (bgagents.session_ended).
             self._sync_status(session_id, detached=detaching)
+        self._take_keyboard_from(page)
         view.close_page_finish(page, True)
         if archive_session_id and detaching:
             # Detached with an archive on the way (a switch of connections, or
