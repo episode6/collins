@@ -290,6 +290,13 @@ def the_window(win, sessions: dict[str, str], link) -> None:
     check("there are real keys on this display", keyboard.keys is not None)
     if keyboard.keys is None:
         return
+    try:
+        the_gestures(win, sessions, link, keyboard)
+    finally:
+        keyboard.keys.close()
+
+
+def the_gestures(win, sessions: dict[str, str], link, keyboard: Keyboard) -> None:
     letter = Gdk.KEY_h
     check("every session is back", until(lambda: all(map(pty_of, sessions.values()))), rows())
 
@@ -386,7 +393,6 @@ def the_window(win, sessions: dict[str, str], link) -> None:
         == ["Asked to go on where they left off (2)", "Resumed, but not asked to go on (4)"],
         news(),
     )
-    keyboard.keys.close()
 
 
 def out_of_time(*_args) -> None:
