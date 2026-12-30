@@ -2835,9 +2835,10 @@ class DiffView(Gtk.Box):
         bin_ = Adw.BreakpointBin()
         bin_.set_size_request(200, 100)
         breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {SPLIT_MIN_WIDTH - 1}px"))
-        weakly.connect(breakpoint, "apply", self._set_narrow, True, drop=True)
-        weakly.connect(breakpoint, "unapply", self._set_narrow, False, drop=True)
         bin_.add_breakpoint(breakpoint)
+        # On the bin and never on the breakpoint: libadwaita does not free one
+        # that was added, so a handler on it, however weak, stays with it.
+        weakly.connect(bin_, "notify::current-breakpoint", self._on_breakpoint, drop=True)
         self._bin = bin_
 
         self._stack = Gtk.Stack()
@@ -4559,6 +4560,9 @@ class DiffView(Gtk.Box):
             return
         self._current = (path, hunk)
         self.emit("current-changed", path, hunk)
+
+    def _on_breakpoint(self) -> None:
+        self._set_narrow(self._bin.get_current_breakpoint() is not None)
 
     def _set_narrow(self, narrow: bool) -> None:
         if narrow != self._narrow:

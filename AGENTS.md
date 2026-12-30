@@ -1090,7 +1090,11 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   function that wires a plain widget reads the widget off the signal
   (`gesture.get_widget()`), or uses `connect_fn` with the widget as owner.
   Never a Python `weakref` to a widget: its wrapper goes while the widget
-  lives. **No handler on a widget's own `destroy`**, of any kind: clean-up
+  lives. **A handler on something the library never frees is not weak enough**:
+  it stays for good, one more a round. Known: a `GtkSource.View`'s adjustments
+  and an `Adw.Breakpoint`. Hear the owner instead (the `Adw.BreakpointBin`'s
+  `notify::current-breakpoint`), or take the handler off while the widget is
+  out. **No handler on a widget's own `destroy`**, of any kind: clean-up
   runs at the widget's explicit end (`page_closed`, the window's close-page
   handler), and a Python function the widget calls while the collector frees
   it crashes the process. **A popover parented by hand goes through

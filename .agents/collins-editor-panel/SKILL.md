@@ -163,7 +163,8 @@ files.py` the service's:
   a write between the read and the watch is a `file-changed` at once;
   `watcher.update(handle, mtime)` after each fill and save keeps the seed
   a reconnect's `reset` re-sends. The listener is the bound method
-  `_on_file_changed` (held weakly by the watcher; `_watched` maps handle →
+  `_on_file_changed` (held weakly by the watcher, by its GObject and not its
+  Python wrapper: `remotefiles._held_weakly`; `_watched` maps handle →
   `_OpenFile`), so a pane dropped without `shutdown` is not kept alive by
   its watches. `_teardown_page` unwatches one file; `EditorPane.shutdown`
   every one (`TerminalTab.release_editor`, called where the window closes
@@ -670,9 +671,19 @@ again by `cwd.settle` with `judge: true` (`set_follow_judge`, the tab's
 only offers). Panel shells get
 the same offer to `cd` (`_maybe_offer_shells_follow`).
 
+**A closed file is freed, and so is a pane that went** (`check_widget_leak_tab.py`,
+`editor_file`). Every handler goes through `weakly`, a worker's landing is a
+`weakly.callback` (it does nothing once the pane or the file has gone), each view
+is given to `sourcegutter.adopt` once, and a menu hand-parented by
+`contextmenu` is held by `weakly.ref` alone. The Agent files' row menu is closed
+where the list is made again and the tree's where its file leaves the listing or
+the root changes: a list row freed with an open popover hangs the app.
+
 **Narrow mode** (`editor_narrow_width`, default 500, 0 = never): an
 `Adw.BreakpointBin` around the paned with one `Adw.Breakpoint`
-(`max-width: Npx`) flips `_narrow`; `editorfiles.pane_layout(narrow,
+(`max-width: Npx`) flips `_narrow` (heard on the bin's
+`notify::current-breakpoint`, never on the breakpoint, which libadwaita never
+frees); `editorfiles.pane_layout(narrow,
 n_pages, picker_requested)` says which single column shows, with a back button
 in `Adw.TabBar.set_start_action_widget`. The switch is `set_visible` on one
 paned child (a `Gtk.Paned` gives its whole allocation to its only visible

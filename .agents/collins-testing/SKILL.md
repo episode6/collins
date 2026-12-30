@@ -169,7 +169,9 @@ leak check's to find. A `weakly.connect` without the `dead=` its signal needs is
 nobody's to find but the reader's. Two more rules hold in those modules: **no
 handler of any kind on the literal `"destroy"`**, with no list of exceptions, and
 **no `.set_parent(`** outside `SET_PARENT_OK`, which is for a custom container's
-own children and never for a popover (`contextmenu` parents those).
+own children and never for a popover (`contextmenu` parents those). And **no
+connect to `"apply"` or `"unapply"`** (`on_breakpoint`, no exceptions either):
+libadwaita never frees a breakpoint, so the bin is what to hear.
 
 **E2E checks** — `scripts/check_<name>.py`, each a self-contained script that
 stages its own scratch tree and app id, builds a real `App`, drives real
@@ -543,7 +545,12 @@ green fails the check** ("… is green: take it out of PENDING"), whichever chan
 made it so: both readings and all it asserts itself, in every round of the run.
 Short of that it stays, and the line says what it lacks (`freed after
 collections; N named objects still need the collector`, `green in 2 of 3
-rounds`); one that is green in some runs only is a finding to report. Two readings, the collector
+rounds`); one that is green in some runs only is a finding to report. A third
+reading is printed for every scenario: how many handlers of `weakly.connect` are
+left a round. It fails those in `NO_HANDLERS_LEFT`, and `ALIKE` compares rounds
+two apart where a scenario's rounds alternate (a handler leaked each round still
+reads 2 there). In a pending scenario the number says little: a handler that has
+become weak is counted from then on, on a tab that still leaks. Two readings, the collector
 off from before the closing gesture: by reference count (the scenario's `TOPS`
 have to be gone) and after full collections (everything has to be). To add one:
 a generator `name(win, tracked, n)` in `SCENARIOS` and its `TOPS`, that opens,
@@ -565,7 +572,8 @@ function on `destroy`, prints whether that does here.
 `menu_open` runs in a process of its own too, which may hang: a hunk's or a gap's
 menu open while a reload, a switch of the layout and a close take away what it
 was opened on; `check_widget_leak_panels.py` has one of its own, for a footer
-chip, a node of the stack rail, the PR page's button and an attachment. The last line is
+chip, a node of the stack rail, the PR page's button, an attachment, a file of the
+editor's tree and a row of its Agent files. The last line is
 `weakly.dead_calls`, the handlers called after their owner had gone: a `True` (the
 emitter was still in a window) wants an explanation, since it is also how a
 helper that nobody keeps (`weakly.keep`) looks.

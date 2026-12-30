@@ -500,16 +500,16 @@ class GitPage(Adw.Bin):
         self._paned.set_shrink_end_child(True)
         self._paned.set_position(_SIDEBAR_POSITION)
         # The width is judged by a breakpoint bin around the paned (the
-        # editor's pane does the same): apply/unapply arrive from the bin's
+        # editor's pane does the same): its current breakpoint changes in its
         # own allocation, and the bin reports its size request as the
         # page's minimum rather than the children's sum — which is what
         # lets a drag take the column under sidebar + diff.
         self._bin = Adw.BreakpointBin(child=self._paned, vexpand=True)
         self._bin.set_size_request(_BIN_MIN_WIDTH, _BIN_MIN_HEIGHT)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {_NARROW_MAX_WIDTH}px"))
-        weakly.connect(narrow, "apply", self._on_narrow, True, drop=True)
-        weakly.connect(narrow, "unapply", self._on_narrow, False, drop=True)
         self._bin.add_breakpoint(narrow)
+        # Not the breakpoint's own signals: libadwaita never frees one.
+        weakly.connect(self._bin, "notify::current-breakpoint", self._on_breakpoint, drop=True)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(header)
@@ -1684,6 +1684,9 @@ class GitPage(Adw.Bin):
         if self._narrow and self._panels_requested:
             self._panels_requested = False
             self._sync_sidebar()
+
+    def _on_breakpoint(self) -> None:
+        self._on_narrow(self._bin.get_current_breakpoint() is not None)
 
     def _on_narrow(self, narrow: bool) -> None:
         self._narrow = narrow

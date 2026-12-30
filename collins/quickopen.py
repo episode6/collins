@@ -28,7 +28,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
-from . import fuzzy, remotefiles  # noqa: E402
+from . import fuzzy, remotefiles, weakly  # noqa: E402
 from .api import protocol  # noqa: E402
 from .i18n import _  # noqa: E402
 
@@ -81,17 +81,17 @@ class QuickOpenDialog(Adw.Dialog):
         self._entry.set_margin_top(10)
         self._entry.set_margin_start(10)
         self._entry.set_margin_end(10)
-        self._entry.connect("search-changed", lambda *_a: self._refilter())
-        self._entry.connect("activate", lambda *_a: self._activate_selected())
+        weakly.connect(self._entry, "search-changed", self._refilter, drop=True)
+        weakly.connect(self._entry, "activate", self._activate_selected, drop=True)
 
         key = Gtk.EventControllerKey()
-        key.connect("key-pressed", self._on_key)
+        weakly.connect(key, "key-pressed", self._on_key)
         self._entry.add_controller(key)
 
         self._list = Gtk.ListBox()
         self._list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self._list.add_css_class("navigation-sidebar")
-        self._list.connect("row-activated", lambda _l, row: self._choose(row))
+        weakly.connect_fn(self._list, "row-activated", self, lambda dialog, _l, row: dialog._choose(row))
 
         scrolled = Gtk.ScrolledWindow(child=self._list, vexpand=True)
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -109,7 +109,7 @@ class QuickOpenDialog(Adw.Dialog):
         box.append(self._status)
         self.set_child(box)
 
-        self.connect("map", lambda *_a: self._entry.grab_focus())
+        weakly.connect_fn(self, "map", self, lambda dialog, _d: dialog._entry.grab_focus())
 
         cached = _index_cache.get(self._cache_key)
         if cached is not None:
@@ -128,9 +128,17 @@ class QuickOpenDialog(Adw.Dialog):
     def _start_walk(self) -> None:
         """Re-walk the project (`fs.walk`, on the service) off the main
         loop; a cached list (if any) keeps the dialog usable meanwhile and
-        is quietly replaced when this lands."""
-        root, hidden = str(self._root), self._show_hidden
-        remotefiles.off_main(lambda: remotefiles.walk_root(root, hidden), self._walked, name="quickopen-walk")
+        is quietly replaced when this lands. It is cached for the next one
+        whether this one is still open or not."""
+        root, hidden = key = self._cache_key
+        walked = weakly.callback(self._walked)
+
+        def land(kind: str, value) -> None:
+            if kind == "ok":
+                _index_cache[key] = value
+            walked(kind, value)
+
+        remotefiles.off_main(lambda: remotefiles.walk_root(root, hidden), land, name="quickopen-walk")
 
     def _walked(self, kind: str, value) -> None:
         if kind == "ok":
@@ -144,7 +152,6 @@ class QuickOpenDialog(Adw.Dialog):
         self._sync_status()
 
     def _apply_walk(self, paths: list[str], truncated: bool) -> bool:
-        _index_cache[self._cache_key] = (paths, truncated)
         changed = paths != self._paths or truncated != self._truncated
         self._paths, self._truncated = paths, truncated
         self._indexing = False

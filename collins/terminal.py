@@ -2435,9 +2435,9 @@ class TerminalTab(Gtk.Box):
         if new_chat and session_id is None and not continue_recent:
             self._new_chat = NewChatView(
                 cwd=cwd or str(Path.home()),
-                pick_attach=self._pick_file_for_composer,
-                file_reference=lambda name: self.provider.file_reference(name, cwd),
-                notify=self.feed_message,
+                pick_attach=weakly.callback(self._pick_file_for_composer),
+                file_reference=weakly.fn(self, lambda tab, name: tab.provider.file_reference(name, cwd)),
+                notify=weakly.callback(self.feed_message),
                 worktree_default=worktree_default,
                 # Whether `cwd` is a checkout is the service's answer, asked
                 # below; the checkbox stays out until it lands, and a Send
@@ -2452,11 +2452,13 @@ class TerminalTab(Gtk.Box):
                 # a probe of our own; the app refreshes the box when it lands.
                 sandbox_available=sandboxstatus.probe_reason() == "",
             )
-            self._new_chat.connect("changed", lambda *_a: self.emit("new-chat-changed"))
+            weakly.connect_fn(self._new_chat, "changed", self, lambda tab, _v: tab.emit("new-chat-changed"))
             self._ask_checkout()
-            self._new_chat.connect(
+            weakly.connect_fn(
+                self._new_chat,
                 "send-requested",
-                lambda _v, text, worktree, sandbox, model, effort: self.emit(
+                self,
+                lambda tab, _v, text, worktree, sandbox, model, effort: tab.emit(
                     "new-chat-send", text, worktree, sandbox, model, effort
                 ),
             )
@@ -2517,7 +2519,7 @@ class TerminalTab(Gtk.Box):
         self.link_root: str = editor_root
         self._editor = editor.EditorPane(editor_root)
         self._sync_follow_judge()
-        self._editor.image_session = self.image_session
+        self._editor.image_session = weakly.callback(self.image_session, dead="")
         self._editor_detached = False  # pane reparented into its own EditorWindow
         self._image_asks = editorfiles.LatestAsk()  # the lightbox's opens, newest wins
         # Ctrl+clicks, numbered at the press: of two that end in the
@@ -2532,19 +2534,24 @@ class TerminalTab(Gtk.Box):
         self._outer.set_start_child(self._dock)
         self._editor.set_visible(False)
         self._outer.set_end_child(self._editor)
-        self._editor.connect(
-            "request-pop-out", lambda *_: self.emit("editor-pop-out-requested")
+        weakly.connect_fn(
+            self._editor, "request-pop-out", self, lambda tab, _e: tab.emit("editor-pop-out-requested")
         )
-        self._editor.connect("add-to-chat", self._on_editor_add_to_chat)
-        self._editor.connect("root-changed", self._on_editor_root_changed)
+        weakly.connect(self._editor, "add-to-chat", self._on_editor_add_to_chat)
+        weakly.connect(self._editor, "root-changed", self._on_editor_root_changed)
         # The editor paned's counterpart to the dock's sizers — one fixed key,
         # since the editor column only ever has the one position. Its
         # size-changed re-emits as editor-size-changed (minus the key).
         self._outer_sizer = PanedSizer(
-            self._outer, key=lambda: "editor", occupied=lambda: self.editor_visible
+            self._outer,
+            key=lambda: "editor",
+            occupied=weakly.fn(self, lambda tab: tab.editor_visible, dead=False),
         )
-        self._outer_sizer.connect(
-            "size-changed", lambda _s, _key, size: self.emit("editor-size-changed", size)
+        weakly.connect_fn(
+            self._outer_sizer,
+            "size-changed",
+            self,
+            lambda tab, _s, _key, size: tab.emit("editor-size-changed", size),
         )
         # A panel tab the dock maximizes floats over the *whole* tab, so its
         # overlay wraps the outer paned (dock plus editor column) rather
@@ -3506,7 +3513,7 @@ class TerminalTab(Gtk.Box):
             # popped up by hand keeps the size it had over the empty menu and
             # strands the rows in a one-line scroller.
             popover = modelmenu.new_model_popover(
-                lambda: self._footer_model, self.switch_model
+                weakly.fn(self, lambda tab: tab._footer_model), weakly.callback(self.switch_model)
             )
             # It sits at the bottom of the tab: open upwards.
             popover.set_position(Gtk.PositionType.TOP)
@@ -3515,7 +3522,9 @@ class TerminalTab(Gtk.Box):
             model_btn.add_css_class("flat")
             self._model_chip = model_btn
         else:
-            enable_copy_on_click(self._model_label, lambda: self._footer_model, short_name)
+            enable_copy_on_click(
+                self._model_label, weakly.fn(self, lambda tab: tab._footer_model), short_name
+            )
             self._model_chip = self._model_label
         self._model_chip.set_visible(False)
         # The effort level rides beside the model — the other dial on what
@@ -3529,7 +3538,9 @@ class TerminalTab(Gtk.Box):
         self._effort_chip: Gtk.Widget
         if self._can_switch_effort():
             effort_popover = modelmenu.new_effort_popover(
-                lambda: self._footer_effort, lambda: self._footer_model, self.switch_effort
+                weakly.fn(self, lambda tab: tab._footer_effort),
+                weakly.fn(self, lambda tab: tab._footer_model),
+                weakly.callback(self.switch_effort),
             )
             effort_popover.set_position(Gtk.PositionType.TOP)
             effort_btn = Gtk.MenuButton(popover=effort_popover)
@@ -3546,25 +3557,25 @@ class TerminalTab(Gtk.Box):
         # A client of the service's sandbox.* requests (service.sandbox):
         # what the box holds, its grants and tools, its restart.
         self._sandbox_chip = sandboxchip.SandboxChip(
-            box=lambda: self.session.sandbox_box,
+            box=weakly.fn(self, lambda tab: tab.session.sandbox_box, dead=""),
             link=apilink.current,
-            handle=lambda: self.session.handle,
-            on_open_shell=self.open_sandboxed_shell,
-            on_toast=lambda text: self.emit("toast", text),
+            handle=weakly.fn(self, lambda tab: tab.session.handle, dead=""),
+            on_open_shell=weakly.callback(self.open_sandboxed_shell),
+            on_toast=weakly.fn(self, lambda tab, text: tab.emit("toast", text)),
         )
         self._sandbox_chip.set_visible(False)
         # What this device lends the session (reachchip): its network and its
         # commands, for a client that is not on the service's machine
         # (_sync_reach_chip).
         self._reach_chip = reachchip.ReachChip(
-            pty=lambda: self.pty_id,
-            session=self._reach_session,
+            pty=weakly.fn(self, lambda tab: tab.pty_id),
+            session=weakly.callback(self._reach_session),
             client=_reach_client,
             memory=_reach_memory,
-            on_toast=lambda text: self.emit("toast", text),
-            upcoming=lambda: self.is_new_chat,
-            on_open_shell=self.open_network_shell,
-            on_open_local=self.open_local_terminal,
+            on_toast=weakly.fn(self, lambda tab, text: tab.emit("toast", text)),
+            upcoming=weakly.fn(self, lambda tab: tab.is_new_chat, dead=False),
+            on_open_shell=weakly.callback(self.open_network_shell),
+            on_open_local=weakly.callback(self.open_local_terminal),
         )
         self._reach_chip.set_visible(False)
         self._model_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
@@ -3574,7 +3585,7 @@ class TerminalTab(Gtk.Box):
         self._cwd_label.set_ellipsize(Pango.EllipsizeMode.START)
         self._cwd_label.add_css_class("caption")
         self._cwd_label.add_css_class("dim-label")
-        enable_copy_on_click(self._cwd_label, lambda: self._footer_cwd)
+        enable_copy_on_click(self._cwd_label, weakly.fn(self, lambda tab: tab._footer_cwd))
 
         # dividers flanking the branch label; the 8px box spacing on each
         # side of them matches the footer's own 8px edge padding
@@ -3594,12 +3605,12 @@ class TerminalTab(Gtk.Box):
         # label used to be moves to the right button, so nothing is lost.
         enable_copy_on_click(
             self._branch_label,
-            lambda: self._footer_branch,
+            weakly.fn(self, lambda tab: tab._footer_branch),
             lambda b: f"⎇ {b}",
             button=Gdk.BUTTON_SECONDARY,
         )
         open_git = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        open_git.connect("released", lambda *_: self.open_git_page())
+        weakly.connect(open_git, "released", self.open_git_page, drop=True)
         self._branch_label.add_controller(open_git)
 
         # The PR chips trail the branch, sharing its leading divider — one per
@@ -3622,7 +3633,7 @@ class TerminalTab(Gtk.Box):
         self._pr_menu_btn = Gtk.MenuButton(child=menu_icon, popover=self._pr_menu)
         self._pr_menu_btn.add_css_class("flat")
         self._pr_menu_btn.set_tooltip_text(_("Every pull request this session has opened"))
-        self._pr_menu_btn.set_create_popup_func(self._fill_pr_menu)
+        self._pr_menu_btn.set_create_popup_func(weakly.callback(self._fill_pr_menu))
         self._pr_menu_btn.set_visible(False)
         # The ellipsis stands in for chips, so it sits with them in a box of
         # their own, tighter than the footer's 8px rhythm: the button's
@@ -3643,7 +3654,7 @@ class TerminalTab(Gtk.Box):
         refresh_icon.add_css_class("dim-label")
         self._pr_refresh_btn = Gtk.Button(child=refresh_icon)
         self._pr_refresh_btn.add_css_class("flat")
-        self._pr_refresh_btn.connect("clicked", self._on_pr_refresh)
+        weakly.connect(self._pr_refresh_btn, "clicked", self._on_pr_refresh)
         self._sync_pr_refresh_tooltip()
         self._pr_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
 
@@ -3653,7 +3664,7 @@ class TerminalTab(Gtk.Box):
         files_btn = Gtk.Button(icon_name="folder-symbolic")
         files_btn.add_css_class("flat")
         files_btn.set_tooltip_text(_("Open this folder in your file manager"))
-        files_btn.connect("clicked", self._on_open_file_manager)
+        weakly.connect(files_btn, "clicked", self._on_open_file_manager)
         # The footer's three ways out of Collins (this button, the app
         # launchers, the toggle's right-click) are local extras (§3.12):
         # they run this device's apps on the service's folder, so a window
@@ -3677,7 +3688,7 @@ class TerminalTab(Gtk.Box):
         # monitor). Its own gesture, so the panel never toggles on the way.
         if local:
             open_external = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-            open_external.connect("pressed", self._on_open_external_terminal)
+            weakly.connect(open_external, "pressed", self._on_open_external_terminal)
             toggle_btn.add_controller(open_external)
 
         # The git page, one click away beside the panel toggles: the same
@@ -3743,7 +3754,7 @@ class TerminalTab(Gtk.Box):
         # landing in _on_cwd_polled at once); the branch and the git page's
         # freshness ride a tick of the tab's own, only while on screen, and
         # a tab switch refreshes at once.
-        self.connect("map", lambda *_: self._start_cwd_tick())
+        weakly.connect(self, "map", self._start_cwd_tick, drop=True)
         return footer
 
     def _sync_family_surfaces(self) -> None:
@@ -3764,7 +3775,10 @@ class TerminalTab(Gtk.Box):
         """A move the editor queued while its follow dialog was up is judged
         again by the service (`cwd.settle` with `judge`, PR-2.4). With no
         `internal` there is nobody to judge it, and it is only offered."""
-        self._editor.set_follow_judge(self.session.judge_cwd if apilink.has(protocol.CAP_INTERNAL) else None)
+        # The session weakly: it holds the tab, which the editor would then
+        # hold from inside it.
+        judge = weakly.callback(self.session.judge_cwd) if apilink.has(protocol.CAP_INTERNAL) else None
+        self._editor.set_follow_judge(judge)
 
     def apply_families(self) -> None:
         """A hello listed the service's families (the app's `_on_connected`,
@@ -3782,7 +3796,7 @@ class TerminalTab(Gtk.Box):
     def _start_cwd_tick(self) -> None:
         self._on_cwd_polled(self.session.current_agent_cwd())
         if self._cwd_tick is None:
-            self._cwd_tick = GLib.timeout_add(_CWD_TICK_MS, self._on_cwd_tick)
+            self._cwd_tick = GLib.timeout_add(_CWD_TICK_MS, weakly.callback(self._on_cwd_tick))
 
     def _on_cwd_tick(self) -> bool:
         if not self.get_mapped():  # hidden/closed tab → resume on next map
@@ -4805,7 +4819,7 @@ class TerminalTab(Gtk.Box):
         # Once the hide transition finishes, stop occupying the overlay: an
         # invisible-but-revealable widget would still shadow the terminal's
         # right edge from pointer events (the composer's lesson, bottom edge).
-        revealer.connect("notify::child-revealed", self._on_attachments_revealed)
+        weakly.connect(revealer, "notify::child-revealed", self._on_attachments_revealed)
         self._attachments_revealer = revealer
         self._content_overlay.add_overlay(revealer)
         return view
@@ -5420,7 +5434,7 @@ class TerminalTab(Gtk.Box):
         # Once the hide transition finishes, stop occupying the overlay:
         # an invisible-but-revealable widget would still shadow the
         # terminal's bottom edge from pointer events.
-        revealer.connect("notify::child-revealed", self._on_composer_revealed)
+        weakly.connect(revealer, "notify::child-revealed", self._on_composer_revealed)
         self._composer_revealer = revealer
         self._content_overlay.add_overlay(revealer)
         return self._composer
@@ -7400,7 +7414,7 @@ class TerminalTab(Gtk.Box):
             btn = Gtk.Button(child=apppicker.app_icon_image(info, 16))
             btn.add_css_class("flat")
             btn.set_tooltip_text(_("Open in {name}").format(name=info.get_display_name()))
-            btn.connect("clicked", self._on_footer_app_clicked, info)
+            weakly.connect(btn, "clicked", self._on_footer_app_clicked, info)
             self._footer_apps_box.append(btn)
 
     def _on_footer_app_clicked(self, _btn, info) -> None:

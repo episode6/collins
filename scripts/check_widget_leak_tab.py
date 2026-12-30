@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
-"""End-to-end check that a session's tab is freed when another takes its place,
-with its editor and its panels, and that the session is there when it is shown
-again.
+"""End-to-end check that a file closed in the editor is freed, and a session's
+tab when another takes its place, with its editor and its panels, and that the
+session is there when it is shown again.
 
 `widgetleak.py` has how a scenario is run and judged.
 
@@ -30,9 +30,28 @@ from widgetleak import (
 
 # The classes that are gone by reference count alone, per scenario.
 TOPS = {
+    "editor_file": {"View", "Buffer", "Gutter", "Stack", "TabPage", "_OpenFile"},
     "editor_switch": {"EditorPane"},
     "session_switch": {"TerminalTab", "PanelDock", "EditorPane"},
 }
+
+
+def editor_file(win, tracked, _round):
+    """A file closed in the editor, which stays: its page, the view with its
+    gutter and the buffer."""
+    yield from open_editor(win)
+    pane = tab_of(win, A)._editor
+    opened, page = pane._open[SOURCE], pane._pages[SOURCE]
+    tracked.track_tree(page.get_child())
+    tracked.track(page)
+    tracked.track(opened.buffer)
+    tracked.track_plain(opened)
+    opened = None
+    gc.disable()
+    pane._tab_view.close_page(page)
+    page = pane = None
+    yield DROPPED
+    check_quietly(tab_of(win, A)._editor.open_paths() == [], "the file is closed and the editor stays")
 
 
 def editor_switch(win, tracked, _round):
@@ -80,6 +99,6 @@ def session_switch(win, tracked, n):
         check_quietly(alive and back == (agent, [shell_pty]), f"the session and its shell are back, round {n}")
 
 
-SCENARIOS = {fn.__name__: fn for fn in (editor_switch, session_switch)}
+SCENARIOS = {fn.__name__: fn for fn in (editor_file, editor_switch, session_switch)}
 
 run(SCENARIOS, TOPS)

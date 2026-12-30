@@ -45,7 +45,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, GObject, Gtk, Pango  # noqa: E402
 
-from . import modelcatalog, modelmenu, newchat, remoteicons  # noqa: E402
+from . import modelcatalog, modelmenu, newchat, remoteicons, weakly  # noqa: E402
 from .chats import is_chat_cwd  # noqa: E402
 from .composer import ComposerView  # noqa: E402
 from .formatting import display_path  # noqa: E402
@@ -132,7 +132,7 @@ class NewChatView(Gtk.Box):
         icon = Gtk.Image(pixel_size=_ICON_PX, halign=Gtk.Align.CENTER)
         # The project's icon is the service's (`kind=icon`, PR-2.7): what is
         # held now, swapped in when a fetch brings it.
-        def show_icon(data: bytes | None) -> None:
+        def show_icon(icon: Gtk.Image, data: bytes | None) -> None:
             texture = None if chat else svg_texture(data, _ICON_PX * 2)
             if texture is not None:
                 icon.set_from_paintable(texture)
@@ -141,7 +141,7 @@ class NewChatView(Gtk.Box):
                 icon.set_from_icon_name("chat-bubble-symbolic" if chat else "folder-symbolic")
                 icon.add_css_class("dim-label")
 
-        show_icon(None if chat else remoteicons.icon_bytes(cwd, show_icon))
+        show_icon(icon, None if chat else remoteicons.icon_bytes(cwd, weakly.fn(icon, show_icon)))
         icon.add_css_class("new-chat-icon")
         icon.set_margin_bottom(12)
         column.append(icon)
@@ -167,9 +167,9 @@ class NewChatView(Gtk.Box):
         # thread while the menu is open.
         popover = (
             modelmenu.new_launch_model_popover(
-                default_model=lambda: modelcatalog.cli_default_model(self._cwd),
-                choice=lambda: self._model,
-                on_pick=self._on_model_picked,
+                default_model=lambda: modelcatalog.cli_default_model(cwd),
+                choice=weakly.fn(self, lambda view: view._model, dead=""),
+                on_pick=weakly.callback(self._on_model_picked),
             )
             if self._pick_model
             else None
@@ -178,10 +178,10 @@ class NewChatView(Gtk.Box):
         # on: the pick, or the CLI's default when nothing is picked.
         effort_popover = (
             modelmenu.new_launch_effort_popover(
-                default_effort=self._default_effort,
-                choice=lambda: self._effort,
-                launch_model=self._launch_model,
-                on_pick=self._on_effort_picked,
+                default_effort=weakly.callback(self._default_effort),
+                choice=weakly.fn(self, lambda view: view._effort, dead=""),
+                launch_model=weakly.callback(self._launch_model),
+                on_pick=weakly.callback(self._on_effort_picked),
             )
             if self._pick_effort
             else None
@@ -198,8 +198,8 @@ class NewChatView(Gtk.Box):
         )
         self.composer.add_css_class("new-chat-composer")
         self.composer.set_margin_top(24)
-        self.composer.connect("send-requested", self._on_send)
-        self.composer.connect("text-changed", self._on_text_changed)
+        weakly.connect(self.composer, "send-requested", self._on_send)
+        weakly.connect(self.composer, "text-changed", self._on_text_changed)
         self._name_model()
         self._name_effort()
         self._name_send()
@@ -218,7 +218,7 @@ class NewChatView(Gtk.Box):
         # None: the service has not answered yet (see `worktree`).
         self._is_git: bool | None = None if is_git is None else bool(is_git)
         self._worktree.set_visible(bool(is_git))
-        self._worktree.connect("toggled", self._on_worktree_toggled)
+        weakly.connect(self._worktree, "toggled", self._on_worktree_toggled)
         self.composer.add_row_option(self._worktree)
 
         # Beside it, the sandbox: the same short-label-and-tooltip shape,
@@ -233,7 +233,7 @@ class NewChatView(Gtk.Box):
         )
         self._sandbox.set_active(bool(sandbox_default) and bool(sandbox_available))
         self._sandbox.set_visible(bool(sandbox_available))
-        self._sandbox.connect("toggled", self._on_sandbox_toggled)
+        weakly.connect(self._sandbox, "toggled", self._on_sandbox_toggled)
         self.composer.add_row_option(self._sandbox)
 
         clamp = Adw.Clamp(child=column, maximum_size=_CLAMP_PX, tightening_threshold=_CLAMP_PX)

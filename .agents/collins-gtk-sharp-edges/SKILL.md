@@ -348,6 +348,27 @@ Feature-specific traps live in the feature skills; these are the general ones.
   without the other frees nothing) and puts the renderers back at `realize`, for
   a view that only moved. Call it once on every view whose gutter gets a
   renderer. What still grows is one empty dict a view.
+- **libadwaita 1.9.1 never frees an `Adw.Breakpoint` added to an
+  `Adw.BreakpointBin`**, dropped with its bin or removed before; the same calls
+  in C leak it too. A strong handler on its `apply` or `unapply` keeps the widget
+  for good, and a weak one stays itself. So nothing connects to those: hear the
+  bin's `notify::current-breakpoint` and read
+  `bin.get_current_breakpoint() is not None` as narrow. Measured at the three
+  sites side by side with the breakpoint's own signals: the same sequence, in the
+  same turn, for a first showing at either width, a drag, a condition moved with
+  `set_condition` and a pane moved to another window. The weak-handlers test
+  fails an `apply` or `unapply` connect in a converted module, with no list of
+  exceptions.
+- **A handler on something the library never frees is not weak enough**, then:
+  the adjustments of a `GtkSource.View`, a breakpoint. Hear the owner instead, or
+  take the handler off while the widget is out. `check_widget_leak.py` and its
+  siblings print how many `weakly` handlers each scenario leaves a round.
+- **GTK 4.22.4 never frees a `GtkTextBuffer` in which text was ever selected**
+  (a `Gtk.TextView`'s and a `GtkSource.View`'s alike; the view goes). One
+  reference is left, and clearing the selection, taking the clipboard's
+  selection off or emptying PRIMARY does not give it back; a caret alone costs
+  nothing. What it keeps of ours is its own weak handlers and what the buffer
+  holds. Nothing works around it.
 - **A `Gtk.Paned` keeps a child that leaves with a stale focus** (4.22). Its
   `set_focus_child` starts by looking for the window's focus widget under itself;
   when the focus is a widget that has left the tree already (a page closed with

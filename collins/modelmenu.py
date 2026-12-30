@@ -44,7 +44,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-from . import claudemodels, modelcatalog  # noqa: E402
+from . import claudemodels, modelcatalog, weakly  # noqa: E402
 from .i18n import _  # noqa: E402
 
 _GROUP = "modelmenu"
@@ -59,7 +59,10 @@ def new_model_popover(
     refreshes itself. Hand it to a MenuButton, which owns its popover for
     the widget's life and — this matters — re-measures it as the catalog
     fills in under the open menu; a hand-parented popover keeps the size it
-    had over the still-empty menu it popped up on."""
+    had over the still-empty menu it popped up on.
+
+    The popover keeps the callables it is given, here and in the three others:
+    a caller above it in the widget tree passes them through `weakly`."""
     menu = Gio.Menu()
     popover = Gtk.PopoverMenu.new_from_model(menu)
 
@@ -76,14 +79,14 @@ def new_model_popover(
     pick.connect("activate", lambda _action, param: on_pick(param.get_string()))
     copy = Gio.SimpleAction.new("copy-id", None)
 
-    def on_copy(_action, _param) -> None:
+    def on_copy(popover: Gtk.PopoverMenu, _action, _param) -> None:
         # The copy the label's own click used to be (see the footer): the
         # full id, not the short name it shows.
         model = current_model()
         if model:
             popover.get_clipboard().set(model)
 
-    copy.connect("activate", on_copy)
+    weakly.connect_fn(copy, "activate", popover, on_copy)  # the action is in the popover's own group
     group = Gio.SimpleActionGroup()
     group.add_action(pick)
     group.add_action(copy)
@@ -193,8 +196,8 @@ def new_launch_model_popover(
         "pick", GLib.VariantType.new("s"), GLib.Variant.new_string("")
     )
 
-    def on_activate(_action, param) -> None:
-        pick.set_state(param)
+    def on_activate(action, param) -> None:  # not `pick`: it would hold itself
+        action.set_state(param)
         on_pick(param.get_string())
 
     pick.connect("activate", on_activate)
@@ -311,8 +314,8 @@ def new_launch_effort_popover(
         "pick-effort", GLib.VariantType.new("s"), GLib.Variant.new_string("")
     )
 
-    def on_activate(_action, param) -> None:
-        pick.set_state(param)
+    def on_activate(action, param) -> None:  # not `pick`: it would hold itself
+        action.set_state(param)
         on_pick(param.get_string())
 
     pick.connect("activate", on_activate)
