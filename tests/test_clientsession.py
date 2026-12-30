@@ -409,14 +409,45 @@ def test_a_service_that_does_not_know_who_writes_is_not_asked_again(mirror):
     assert client.sent == [{"t": "composing", "pty": 7}]
 
 
-def test_nobody_is_said_to_write_before_there_is_a_pty(mirror):
-    session, client = mirror
-    session.pty = None
+def test_who_writes_before_there_is_a_pty_is_said_once_there_is_one():
+    client = FakeClient()
+    session = ClientSession(request=client.request, send=client.send, provider=ClaudeProvider())
+    session.composing()
     session.composing()
     assert client.sent == []
-    session.pty = 7
-    session.composing()
+    session.apply(event())  # by whichever road the pty comes
     assert client.sent == [{"t": "composing", "pty": 7}]
+    session.composing()
+    session.pty = None
+    session.pty = 7
+    session.pty = 8  # owed once: another pty hears of it at the next change
+    assert client.sent == [{"t": "composing", "pty": 7}]
+
+
+def test_a_session_that_nobody_wrote_to_owes_nothing(mirror):
+    session, client = mirror
+    session.pty = 8
+    assert client.sent == []
+
+
+def test_nothing_is_owed_after_the_exit(mirror):
+    session, client = mirror
+    session.exit()
+    session.composing()
+    session.pty = None
+    session.composing()
+    session.exited = False
+    session.pty = 8
+    assert client.sent == []
+
+
+def test_what_is_owed_is_not_said_without_the_family(monkeypatch):
+    client = FakeClient()
+    session = ClientSession(request=client.request, send=client.send, provider=ClaudeProvider())
+    session.composing()
+    monkeypatch.setattr(apilink, "has", lambda cap: False)
+    session.pty = 7
+    assert client.sent == []
 
 
 def test_a_draft_goes_back_through_the_service(mirror):

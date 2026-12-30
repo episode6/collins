@@ -146,7 +146,9 @@ class ClientSession:
         # main thread asks on a timer (`settle_cwd`).
         self._send = send
         self.provider = provider
-        self.pty: int | None = None
+        self._pty: int | None = None
+        self._composing: int | None = None  # the pty the service was last told is written to (`composing`)
+        self._composing_owed = False  # a person wrote before there was a pty to say it of
         self.handle: str | None = None
         self.session_id = session_id
         self.fork = bool(fork)
@@ -168,7 +170,6 @@ class ClientSession:
         # (`cli_exited`; PR 605's review, should-fix 5).
         self.cli_seen = False
         self.cut_refusal: str | None = None  # the last `cut` request's refusal msgid (D55)
-        self._composing: int | None = None  # the pty the service was last told is written to (`composing`)
         for name, value in _FIELD_DEFAULTS.items():
             if name == "transcript_path":
                 continue
@@ -178,6 +179,18 @@ class ClientSession:
                 value = list(value)
             setattr(self, name, value)
         self.forked: str | None = None
+
+    @property
+    def pty(self) -> int | None:
+        """The session's pty on the service, None before the spawn or the attach."""
+        return self._pty
+
+    @pty.setter
+    def pty(self, pty: int | None) -> None:
+        self._pty = pty
+        if pty is not None and self._composing_owed:
+            self._composing_owed = False
+            self.composing()
 
     # -- the event -------------------------------------------------------------------
 
@@ -485,9 +498,13 @@ class ClientSession:
         in the composer, where the pty hears nothing of it: it types nothing
         by itself into the box from then on. Once per pty and link. Sent ahead,
         with no wait, on the primary: in order with the keys, and at a person's
-        first one. A service from before the request refuses it, which changes
+        first one. With no pty yet it is owed, and goes out as this session gets
+        one. A service from before the request refuses it, which changes
         nothing here."""
-        if self.pty is None or self.exited or self._composing == self.pty:
+        if self.exited or (self.pty is not None and self._composing == self.pty):
+            return
+        if self.pty is None:
+            self._composing_owed = True
             return
         if not apilink.has(protocol.CAP_COMPOSER):
             return
