@@ -755,6 +755,36 @@ def _agent_with_job(server, script: str) -> tuple[int, int]:
     """A shell with *script* in the foreground in a group of its own, as a
     CLI is: the pty and the job's group."""
     argv = ["bash", "--norc", "-i", "-c", f"set -m; bash -c {shlex.quote(script)}; exit"]
+    return _up_with_job(server, argv)
+
+
+# A session leader with a job in the foreground, in a group of its own, that
+# never waits for it: a hang-up ends it where it stands.
+NEVER_WAITS = """
+import os, signal, sys
+ready, go = os.pipe()
+job = os.fork()
+if not job:
+    os.close(go)
+    os.read(ready, 1)  # until the group is made and has the terminal
+    os.execvp("bash", ["bash", "-c", sys.argv[1]])
+os.setpgid(job, job)
+os.tcsetpgrp(0, job)
+os.close(go)
+while True:
+    signal.pause()
+"""
+
+
+def _agent_that_never_reaps(server, script: str) -> tuple[int, int]:
+    """`_agent_with_job` with a shell that leaves the job's zombie to whoever
+    gets its orphans. A bash is in wait() for the job, and one that is slow to
+    its own hang-up reaps the job first: then the group is gone, unless the
+    job had a child at that moment."""
+    return _up_with_job(server, [sys.executable, "-c", NEVER_WAITS, script])
+
+
+def _up_with_job(server, argv: list[str]) -> tuple[int, int]:
     pty = server.spawn("agent", argv, os.getcwd())
     held = server.get(pty)
     pump(lambda: "UP" in held.screen.capture_contents(), what="the job")
@@ -812,7 +842,7 @@ def test_a_job_nobody_reaps_is_over_when_it_is_dead(server, monkeypatch, unreape
     out of reach, so nothing but the look can drop it."""
     monkeypatch.setattr(ptyserver, "CLOSE_GRACE_MS", 600)
     trap = "trap '' HUP; " if ignores else ""
-    pty, job = _agent_with_job(server, f"{trap}echo UP; while :; do sleep 0.1; done")
+    pty, job = _agent_that_never_reaps(server, f"{trap}echo UP; while :; do sleep 0.1; done")
     unreaped.append(job)
     server.close(pty)
     server._stopping[job] = ptyserver.Stopping(pty, os.getcwd(), time.monotonic() + 3600)

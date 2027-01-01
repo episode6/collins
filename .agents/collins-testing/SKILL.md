@@ -677,7 +677,7 @@ product makes a CLI go after 3 s, is a race with the product
 product's own budget is widened meanwhile (`debug_patch`), except where being
 forced is the subject.
 
-**What bash does around a command.** Four things that failed checks a few times
+**What bash does around a command.** Five things that failed checks a few times
 in a hundred, all seen in `strace`:
 - A bare loop's shell is itself in front between two commands, which reads as
   nothing running. In a subshell too, a Ctrl+C that finds the next `sleep` forked
@@ -692,6 +692,11 @@ in a hundred, all seen in `strace`:
 - The prompt can be on the page before what the window paints there (a note, a
   history), since the window paints once the service has said that the shell
   runs. Wait for the painted text, not for the `$`.
+- A bash with a job in front is in `wait()` for it. Hang up both, and a bash that
+  is slow to its own signal reaps the job first; the group is then gone, unless
+  the job had a child just then, which goes to whoever takes the orphans. A test
+  about a zombie nobody reaps needs a parent that never waits
+  (`_agent_that_never_reaps` in `tests/test_ptyserver.py`).
 
 **A launch that is not up after a wait may be one that never comes up.** Look at
 its processes before touching the wait: `check_sandbox_policy.py`'s 3 to 5 s were
