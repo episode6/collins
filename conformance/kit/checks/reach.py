@@ -894,6 +894,9 @@ def _restart(r: Reach, ready: bool) -> None:
     """Restart the session: the CLI exits, the same session comes back in its
     pty as it was asked to, and the server remembers which."""
     what = f"`reach.restart {{ready: {str(ready).lower()}}}`"
+    # A box that is not there has no leaving to be told of.
+    if not r.s.wait_fact("takes_prompt", True, 10.0):
+        raise CheckFailed(f"{what}: the session had no empty box before it")
     since, printed = len(r.a.events), r.a.output_len(r.pty)
     # How it stood, and what is said from here on.
     stood = {client: (r.facts(client), len(client.events)) for client in (r.a, r.b)}
@@ -902,8 +905,10 @@ def _restart(r: Reach, ready: bool) -> None:
         raise CheckFailed(f"{what}: {reply.describe()}")
 
     def left() -> bool:
-        seen = r.a.session_events(r.pty, since)
-        return any(e.get("agent_running") is False or e.get("takes_prompt") is False for e in seen)
+        # The box's own word, never `agent_running` alone: the two may come in
+        # an event each, and until the second the old `takes_prompt` still
+        # stands, which would pass for the new CLI's box.
+        return any(e.get("takes_prompt") is False for e in r.a.session_events(r.pty, since))
 
     if not r.until(left, 20.0):
         raise CheckFailed(f"{what}: the CLI did not leave its box within 20 s")

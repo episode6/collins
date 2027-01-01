@@ -721,6 +721,12 @@ before looking for a race.
 `ready`. `check_reach_shell.py` asks on while the last one is in the old one or
 could not join.
 
+**`agent_running: false` is not yet `takes_prompt: false`.** When the CLI goes, the
+two can come in an event each, with a synced write of the state between them. Until
+the second, the old `takes_prompt: true` stands and passes for the next CLI's box.
+Wait for `takes_prompt` itself to fall before waiting for it to rise (`_restart` in
+the kit's `checks/reach.py`).
+
 **Every answer that a text is made of.** The clone dialog's note waits for the
 list, for the service's gh and for the destination, each asked apart, and a
 `Gtk.SearchEntry` says what was typed a second time after its own delay, which may
