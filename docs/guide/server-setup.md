@@ -87,7 +87,8 @@ RPM) installs the service's and the keeper's units to
 `collins-service --install-server-units` writes them under
 `~/.local/share/systemd/user/`, pointed at the install's own commands. It
 needs no GTK and enables nothing. Run it again if you reinstall somewhere
-else; `collins-service --uninstall-server-units` disables and removes them.
+else, and after an upgrade whose release notes say that a unit changed;
+`collins-service --uninstall-server-units` disables and removes them.
 `./scripts/install-service.sh` installs whatever is checked out with pipx,
 writes the units the same way, and first stops every running
 `collins-service` of your user. It stamps the install with the commit it came

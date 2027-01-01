@@ -112,6 +112,7 @@ DEVICE = frozenset(
         "uistate:write_json_atomic:Path.mkdir",
         "uistate:write_json_atomic:os.open",  # the temporary beside it, 0600
         "uistate:write_json_atomic:Path.replace",  # into place
+        "uistate:_sync_directory:os.open",  # its directory, for a write that has to outlive a power loss
         # -- the Markdown export's destination: the file the chooser named. The
         # transcript is the service's (`store.transcript-export`, PR-2.8) ------------
         "window:MainWindow._on_export_save.work:Path.write_text",

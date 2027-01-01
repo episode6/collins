@@ -3617,11 +3617,16 @@ STATE_KEYS: Mapping[str, StateKey] = {
     "session_forwards": StateKey("map", True, "A session id to the id it continued under."),
     "pending_detaches": StateKey("map", True, "Session id to a background handoff still to be replayed."),
     "resume_on_start": StateKey(
-        "list", False, "The sessions a stopping service ended, resumable when reopened.",
+        "list", False, "The sessions the last stop ended, emptied by the next start.",
     ),
     "ptys": StateKey("map", False, "The pty table, by app id."),
     "pty_next_id": StateKey("map", False, "The next pty id, by app id."),
     "inflight_copies": StateKey("list", False, "The tree copies `fs.paste` has in flight."),
+    "service_runs": StateKey("map", False, "The service's last run, by app id."),
+    "interruptions": StateKey(
+        "map", False, "The sessions that a crash, a reboot or a kill interrupted, by app id.",
+    ),
+    "auto_resumed": StateKey("map", False, "Session id to when the service last resumed it by itself."),
     "notifications": StateKey("list", False, "The notification history. Use the `notify.*` requests."),
     "diff_notes": StateKey("map", False, "Session id to the marks on its diff. Use `diff.set-notes`."),
     "pending_diffs": StateKey("map", False, "Session id to a `show_diff` asked for with nobody attached."),
@@ -4024,7 +4029,10 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
         "The Collins service's own",
         "What the Collins service does for its own window's timing and its own test suite. Another "
         "server need not serve it.",
-        state_keys=("process_baselines", "resume_on_start", "ptys", "pty_next_id", "inflight_copies"),
+        state_keys=(
+            "process_baselines", "resume_on_start", "ptys", "pty_next_id", "inflight_copies", "service_runs",
+            "interruptions", "auto_resumed",
+        ),
         status_fields=("keeper", "keeper_mismatch", "keeper_unread", "keeper_held", "unkept"),
         session_fields=(
             "fork",

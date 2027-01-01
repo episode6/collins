@@ -220,7 +220,7 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         "blobcache": 12,
         "remoteimages": 4,
         "remoteuploads": 2,
-        "uistate": 6,
+        "uistate": 7,
         "window": 2,
         "desktopentry": 22,
         "updatecheck": 5,
@@ -243,7 +243,7 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         "attachpanel": 5,  # two launchers, and an attachment saved where the chooser said
         "lightbox": 2,
     }
-    assert len(DEVICE) == 101
+    assert len(DEVICE) == 102
     # `openwith`'s five device sites are lookups of this device's terminal
     # preference; its launchers are local extras and nowhere else.
     assert {s for s in DEVICE if s.startswith("openwith:")} == {

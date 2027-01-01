@@ -1,0 +1,288 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+"""`collins.crashresume`: which interruption a start finds, the sessions it
+took, the plan of them and the loop guard (~/specs/collins/
+resume-after-crash.md §3.4 to §3.6)."""
+
+import itertools
+
+import pytest
+
+from collins import crashresume
+
+BOOT, OTHER = "0d7c1f1e-0000-4000-8000-000000000001", "0d7c1f1e-0000-4000-8000-000000000002"
+WORDS = ("same", "replaced", "started-stale", "started-clean", "none")
+NOW = 1_800_000_000.0
+
+
+def sid(n: int) -> str:
+    return f"{n:08x}-4b5a-4978-8796-a5b4c3d2e1f0"
+
+
+def run(boot=BOOT, stopped=0, keeper=(42, 1000)):
+    keeper = list(keeper) if keeper else None
+    return {"boot": boot, "started": NOW - 500, "stopped": stopped, "keeper": keeper}
+
+
+# -- the boot id ------------------------------------------------------------------------
+
+
+def test_the_boot_id_is_the_kernels_unless_the_environment_names_one(monkeypatch, tmp_path):
+    monkeypatch.delenv("COLLINS_BOOT_ID", raising=False)
+    file = tmp_path / "boot_id"
+    file.write_text(BOOT + "\n")
+    monkeypatch.setattr(crashresume, "BOOT_ID_FILE", str(file))
+    assert crashresume.boot_id() == BOOT
+    monkeypatch.setenv("COLLINS_BOOT_ID", "a-check's")
+    assert crashresume.boot_id() == "a-check's"
+    monkeypatch.delenv("COLLINS_BOOT_ID")
+    file.unlink()
+    assert crashresume.boot_id() == ""
+
+
+# -- the classifier ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("word, stopped", itertools.product(WORDS, (0, NOW - 60)))
+def test_another_boot_is_a_reboot_or_a_crash_whatever_the_keeper(word, stopped):
+    said = crashresume.classify(run(stopped=stopped), OTHER, word)
+    assert said == ("reboot" if stopped else "crash")
+
+
+@pytest.mark.parametrize("word, stopped, kind", [
+    ("same", 0, None),
+    ("same", NOW - 60, None),
+    ("replaced", 0, "killed"),
+    ("replaced", NOW - 60, "killed"),
+    ("started-stale", 0, "killed"),
+    ("started-stale", NOW - 60, "killed"),
+    ("started-clean", 0, None),
+    ("started-clean", NOW - 60, None),
+    ("none", 0, "killed"),
+    ("none", NOW - 60, None),
+])
+def test_within_one_boot_the_keeper_tells(word, stopped, kind):
+    assert crashresume.classify(run(stopped=stopped), BOOT, word) == kind
+
+
+@pytest.mark.parametrize("word, stopped", itertools.product(WORDS, (0, NOW - 60)))
+def test_what_cannot_be_told_is_no_interruption(word, stopped):
+    assert crashresume.classify(None, BOOT, word) is None
+    assert crashresume.classify(run(boot="", stopped=stopped), BOOT, word) is None
+    assert crashresume.classify(run(stopped=stopped), "", word) is None
+    assert crashresume.classify(run(boot="", stopped=stopped), "", word) is None
+
+
+@pytest.mark.parametrize("before, attached, found, stale, word", [
+    ([42, 7], [42, 7], True, False, "same"),
+    ([42, 7], [42, 8], True, False, "replaced"),  # the pid, taken by another
+    ([42, 7], [43, 7], True, True, "replaced"),
+    (None, [42, 7], True, False, "replaced"),
+    ([42, 7], None, True, False, "same"),  # one that can't be named is not called another
+    ([42, 7], [43, 9], False, True, "started-stale"),
+    ([42, 7], [43, 9], False, False, "started-clean"),
+    (None, [43, 9], False, False, "started-clean"),
+])
+def test_the_keepers_word(before, attached, found, stale, word):
+    assert crashresume.keeper_word(before, attached, found, stale) == word
+
+
+# -- the candidates ---------------------------------------------------------------------
+
+
+def agent(session=None, **more):
+    row = {"kind": "agent", "cwd": "/w", "cli": True, **more}
+    if session:
+        row["session"] = session
+    return row
+
+
+def none_there(session, cwd):
+    return None
+
+
+def test_the_candidates_are_the_agents_whose_cli_ran_in_the_tables_order():
+    rows = {
+        12: agent(sid(2)),
+        3: agent(sid(1)),
+        4: {"kind": "shell", "cwd": "/w", "cli": True, "history": sid(3), "session": sid(3)},
+        5: {"kind": "agent", "cwd": "/w", "session": sid(4)},  # a shell its agent left
+        6: agent(sid(5), cli="yes"),
+        7: agent(sid(6), unrecorded=True),
+        8: agent("not-an-id"),
+        9: agent(),
+    }
+    assert crashresume.candidates(rows, [], none_there) == [
+        {"session": sid(1), "state": "pending"},
+        {"session": sid(2), "state": "pending"},
+    ]
+
+
+def test_a_session_of_the_clis_daemon_is_told_of_and_not_resumed():
+    asked = []
+    entries = crashresume.candidates({1: agent(sid(1), attached=True)}, [], lambda *a: asked.append(a))
+    assert entries == [{"session": sid(1), "state": "skipped", "why": "agent"}]
+    assert asked == []
+
+
+def test_a_session_not_bound_yet_goes_by_the_id_it_was_launched_with():
+    rows = {1: agent(minted=sid(1)), 2: agent(sid(2), minted=sid(3)), 3: agent(minted="x")}
+    assert crashresume.candidates(rows, [], none_there) == [
+        {"session": sid(1), "state": "pending", "unbound": True},
+        {"session": sid(2), "state": "pending"},
+    ]
+
+
+def test_a_fork_under_its_origins_id_is_nobodys_candidate():
+    fork = agent(sid(1), fork=True)
+    assert crashresume.candidates({1: fork}, [], none_there) == []
+    assert crashresume.candidates({1: fork, 2: agent(sid(1))}, [], none_there) == [
+        {"session": sid(1), "state": "pending"}
+    ]
+
+
+def test_each_session_once_and_those_a_stop_ended_last():
+    rows = {1: agent(sid(1)), 2: agent(sid(1))}
+    entries = crashresume.candidates(rows, [sid(3), sid(1), "junk", sid(2), sid(3)], none_there)
+    assert [e["session"] for e in entries] == [sid(1), sid(3), sid(2)]
+
+
+def test_the_transcripts_size_is_asked_for_and_left_out_when_there_is_none():
+    asked = []
+
+    def size_of(session, cwd):
+        asked.append((session, cwd))
+        return {sid(1): 1234, sid(2): 0}.get(session)
+
+    rows = {1: agent(sid(1)), 2: agent(minted=sid(2)), 3: agent(sid(3), cwd=7)}
+    entries = crashresume.candidates(rows, [sid(4)], size_of)
+    assert [e.get("size") for e in entries] == [1234, 0, None, None]
+    assert ["size" in e for e in entries] == [True, True, False, False]
+    assert asked == [(sid(1), "/w"), (sid(2), "/w"), (sid(3), ""), (sid(4), "")]
+
+
+def test_a_plan_holds_so_many_and_says_what_it_left_out(caplog):
+    rows = {n: agent(sid(n)) for n in range(1, crashresume.PLAN_MAX + 4)}
+    entries = crashresume.candidates(rows, [], none_there)
+    assert [e["session"] for e in entries] == [sid(n) for n in range(1, crashresume.PLAN_MAX + 1)]
+    assert "the last 3 are left out" in caplog.text
+
+
+# -- the plan ---------------------------------------------------------------------------
+
+
+def test_a_plan_says_when_the_last_run_was_up_and_down():
+    entries = [{"session": sid(1), "state": "pending"}]
+    assert crashresume.new_plan("reboot", entries, run(stopped=NOW - 60), NOW) == {
+        "kind": "reboot", "found": NOW, "down": NOW - 60, "last_up": NOW - 500, "entries": entries,
+        "told": False,
+    }
+    assert crashresume.new_plan("crash", entries, run(), NOW)["down"] == 0
+
+
+def test_what_the_last_plan_never_launched_goes_on_in_the_new_one():
+    left = crashresume.new_plan("reboot", [
+        {"session": sid(1), "state": "resumed"},
+        {"session": sid(2), "state": "pending", "size": 5},
+        {"session": sid(3), "state": "pending", "size": 6},
+        {"session": sid(4), "state": "held"},
+    ], run(stopped=NOW - 900), NOW - 800)
+    entries = [{"session": sid(3), "state": "pending", "size": 9}]
+    plan = crashresume.new_plan("crash", entries, run(), NOW, left)
+    assert plan["kind"] == "crash" and plan["entries"] == [
+        {"session": sid(3), "state": "pending", "size": 9},
+        {"session": sid(2), "state": "pending", "size": 5},
+    ]
+    assert len(entries) == 1  # the caller's own list is not grown
+
+
+def test_the_guard_holds_a_session_resumed_by_itself_within_the_window():
+    window = crashresume.LOOP_WINDOW_S
+    stamps = {sid(1): NOW - window + 1, sid(2): NOW - window, sid(4): NOW - 5}
+    before = dict(stamps)
+    entries = [
+        {"session": sid(1), "state": "pending", "size": 3},
+        {"session": sid(2), "state": "pending"},
+        {"session": sid(3), "state": "pending"},
+        {"session": sid(4), "state": "skipped", "why": "agent"},
+    ]
+    held = crashresume.guard(entries, stamps, NOW)
+    assert [e["state"] for e in held] == ["held", "pending", "pending", "skipped"]
+    assert held[0] == {"session": sid(1), "state": "held", "size": 3}
+    assert stamps == before and entries[0]["state"] == "pending"
+
+
+# -- the cleaners -----------------------------------------------------------------------
+
+
+def plan(**more):
+    entries = [{"session": sid(1), "state": "pending", "size": 10}]
+    when = {"found": NOW, "down": 0, "last_up": NOW - 9}
+    return {"kind": "crash", **when, "entries": entries, "told": False, **more}
+
+
+def test_a_good_plan_is_cleaned_to_itself():
+    entries = [
+        {"session": sid(1), "state": "pending", "size": 10, "unbound": True},
+        {"session": sid(2), "state": "resumed", "size": 0, "message": "due"},
+        {"session": sid(3), "state": "running"},
+        {"session": sid(4), "state": "held"},
+        {"session": sid(5), "state": "skipped", "why": "archived"},
+        {"session": sid(6), "state": "failed", "why": "no-box"},
+        {"session": sid(7), "state": "resumed", "message": "unsent", "message_why": "not-taken"},
+    ]
+    whole = plan(entries=entries, told=True)
+    assert crashresume.clean_plan(whole) == whole
+    # What the module makes itself is a plan the module reads.
+    entries = crashresume.candidates({1: agent(sid(1))}, [], none_there)
+    made = crashresume.new_plan("killed", entries, run(), NOW)
+    assert crashresume.clean_plan(made) == made
+
+
+@pytest.mark.parametrize("junk", [
+    None, 7, "crash", [], {}, plan(kind="flood"), plan(kind=None), plan(found="now"),
+    plan(found=float("nan")), plan(down=-1), plan(last_up=True), plan(entries={}), plan(entries=[]),
+    plan(entries=[{"session": sid(n), "state": "pending"} for n in range(crashresume.PLAN_MAX + 1)]),
+])
+def test_what_is_no_plan_goes_whole(junk):
+    assert crashresume.clean_plan(junk) is None
+
+
+@pytest.mark.parametrize("entry", [
+    None, "x", {}, {"session": sid(2)}, {"session": "x", "state": "pending"},
+    {"session": 7, "state": "pending"},
+    {"session": sid(2), "state": "lost"}, {"session": sid(2), "state": ["pending"]},
+    {"session": sid(2), "state": "skipped"}, {"session": sid(2), "state": "failed", "why": "agent"},
+    {"session": sid(2), "state": "skipped", "why": {}},
+    {"session": sid(2), "state": "resumed", "message": "maybe"},
+    {"session": sid(1), "state": "held"},  # a second one of a session
+])
+def test_an_entry_that_does_not_fit_goes_alone(entry):
+    assert crashresume.clean_plan(plan(entries=[*plan()["entries"], entry])) == plan()
+
+
+def test_what_an_entry_should_not_carry_is_left_out():
+    odd = {"session": sid(1), "state": "pending", "size": True, "unbound": 1, "why": "off", "cwd": "/etc"}
+    assert crashresume.clean_plan(plan(entries=[odd]))["entries"] == [{"session": sid(1), "state": "pending"}]
+
+
+def test_a_service_run_is_read_whole_or_not_at_all():
+    for good in (run(), run(stopped=NOW), run(keeper=None), run(boot="")):
+        assert crashresume.clean_service_run({**good, "more": 1}) == good
+    for junk in (
+        None, [], {}, {**run(), "boot": None}, {**run(), "boot": "x" * 65}, {**run(), "boot": "a\nb"},
+        {**run(), "started": "1"}, {**run(), "stopped": -1}, {**run(), "stopped": None},
+        {**run(), "keeper": 42}, {**run(), "keeper": [42]}, {**run(), "keeper": [42, "7"]},
+        {**run(), "keeper": [42, True]},
+    ):
+        assert crashresume.clean_service_run(junk) is None, junk
+
+
+def test_the_stamps_are_bounded_and_forgotten_after_the_window():
+    assert crashresume.clean_auto_resumed(["x"]) == {}
+    assert crashresume.clean_auto_resumed({"x": 1, sid(1): "1", sid(2): True, sid(3): 5}) == {sid(3): 5}
+    many = {sid(n): NOW - n for n in range(crashresume.AUTO_RESUMED_MAX + 5)}
+    kept = crashresume.clean_auto_resumed(many)
+    assert set(kept) == {sid(n) for n in range(crashresume.AUTO_RESUMED_MAX)}
+    window = crashresume.LOOP_WINDOW_S
+    stamps = {sid(1): NOW - window, sid(2): NOW - window + 1}
+    assert crashresume.clean_auto_resumed(stamps, NOW) == {sid(2): NOW - window + 1}

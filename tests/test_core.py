@@ -1635,6 +1635,199 @@ def test_a_fork_with_a_cli_that_takes_no_id_wears_its_origins(server, rows, tmp_
     assert _of(rows, pty) and all("minted" not in row for row in _of(rows, pty))
 
 
+ORIGIN = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+
+
+def test_a_fork_under_its_origins_id_is_never_said_to_run(tmp_path, monkeypatch):
+    """Its row holds its origin's id, so a `cli` there would have a crash
+    resume the origin. The row says `fork` instead, for the service that
+    adopts it too, which builds the session as the origin's."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        written = []
+        core.ptys._record = lambda pty, row: written.append(row and dict(row))
+        stage_cli("sleep 300")
+        pty = spawn_agent(client, tmp_path, session=ORIGIN, fork=True)["pty"]
+        assert pump(5, lambda: _cli_up(core, pty))
+        assert core.sessions[pty].cli_ever_ran and pty in core.ptys.ptys
+        assert written and all(row["fork"] is True and "cli" not in row for row in written)
+        assert written[-1]["session"] == ORIGIN
+        fresh = _restarted(core, tmp_path)
+        assert fresh.sessions[pty].cli_ever_ran and fresh.sessions[pty].session.fork is False
+        row = fresh.ptys.get(pty).row()
+        assert row["fork"] is True and row["session"] == ORIGIN and "cli" not in row
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
+
+
+@pytest.mark.parametrize("forked", [False, True])
+def test_the_row_says_cli_once_the_cli_is_up_and_a_restart_keeps_it(tmp_path, monkeypatch, forked):
+    """A fork launched under an id of its own is a session like any other."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        written = []
+        core.ptys._record = lambda pty, row: written.append(row and dict(row))
+        stage_cli("sleep 300", lists="--session-id <uuid>")
+        how = {"session": ORIGIN, "fork": True} if forked else {}
+        pty = spawn_agent(client, tmp_path, **how)["pty"]
+        assert "cli" not in written[0]  # a shell so far
+        assert pump(5, lambda: _cli_up(core, pty))
+        assert written[-1]["cli"] is True and all("fork" not in row for row in written)
+        fresh = _restarted(core, tmp_path)
+        assert fresh.ptys.get(pty).row()["cli"] is True
+        # One written before the field was gains it as it is adopted.
+        old = {k: v for k, v in fresh.ptys.get(pty).row().items() if k != "cli"}
+        fresh.ptys.get(pty).cli_runs = False
+        assert "cli" not in fresh.ptys.get(pty).row() and "cli" not in old
+        fresh.sessions.pop(pty)
+        fresh.adopt_session(fresh.ptys.get(pty))
+        assert fresh.ptys.get(pty).row()["cli"] is True
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
+
+
+def test_a_cli_that_takes_a_startup_programs_place_is_said_to_run(server, rows, tmp_path):
+    """*running* is true from a `.zshrc`'s program on, so the CLI coming up
+    is no change of it."""
+    client = server.connect(lambda *a: None, lambda e: None)
+    pty = spawn_agent(client, tmp_path)["pty"]
+    core, record = server.core, server.core.sessions[pty]
+    # The facts are said by hand from here: no look of the service's own.
+    record.refresh_facts = record.refresh_process_facts = lambda: None
+    known = [False]
+    record.agent_running = lambda: known[0]
+    core.cli_changed(record, True)
+    assert "cli" not in core.ptys.get(pty).row()
+    known[0] = True
+    core.cli_changed(record, True)
+    assert _of(rows, pty)[-1]["cli"] is True
+    written = len(rows)
+    core.cli_changed(record, True)
+    assert len(rows) == written
+    # One look that misses it, and the next that finds it again.
+    known[0] = False
+    core.cli_changed(record, True)
+    assert "cli" not in _of(rows, pty)[-1]
+    known[0] = True
+    core.cli_changed(record, True)
+    assert _of(rows, pty)[-1]["cli"] is True
+    # It leaves, and something else runs in its shell: `cli_ever_ran` stands.
+    known[0] = False
+    core.cli_changed(record, False)
+    assert "cli" not in _of(rows, pty)[-1]
+    written = len(rows)
+    core.cli_changed(record, True)
+    assert record.cli_ever_ran and len(rows) == written and "cli" not in _of(rows, pty)[-1]
+    known[0] = True  # started again there
+    core.cli_changed(record, True)
+    assert _of(rows, pty)[-1]["cli"] is True
+
+
+def test_a_stop_records_the_sessions_whose_cli_ran(app_state, tmp_path, monkeypatch):
+    """Not a shell an agent left, whose session its person had ended, nor a
+    fork under its origin's id, which would name the origin."""
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    core, state = _core_with_state(app_state, tmp_path)
+    monkeypatch.setattr(core.ptys, "_record", None)  # the rows are not the point
+    srv = loopback.LoopbackServer(core)
+    client = srv.connect(lambda *a: None, lambda e: None)
+    left = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f1"
+    forked = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f2"
+    try:
+        stage_cli("sleep 300")
+        runs = spawn_agent(client, tmp_path, session=ORIGIN)["pty"]
+        fork = spawn_agent(client, tmp_path, session=forked, fork=True)["pty"]
+        assert pump(8, lambda: _cli_up(core, runs) and _cli_up(core, fork))
+        stage_cli("read line")
+        shell = spawn_agent(client, tmp_path, session=left)["pty"]
+        client.request({"t": "attach", "pty": shell, "cols": 80, "rows": 24})  # or it would be ended
+        assert pump(8, lambda: _cli_up(core, shell))
+        client.send_input(shell, b"\r")
+        assert pump(8, lambda: _tick(core, shell) or not core.ptys.get(shell).has_running_command())
+        assert {core.sessions[p].session.session_id for p in (runs, fork, shell)} == {ORIGIN, forked, left}
+        done = []
+        assert core.stop_sessions(done=lambda: done.append(True)) == [ORIGIN]
+        assert state.get_resume_on_start() == [ORIGIN]
+        assert pump(20, lambda: bool(done))
+    finally:
+        srv.shutdown()
+        pump(0.5)
+
+
+def test_another_program_in_the_shell_a_cli_left_is_not_the_cli(tmp_path, monkeypatch):
+    """An editor or a build started there is no session to bring back; in
+    real processes, and at a restart's adoption of one."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        cli = stage_cli("read line")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})  # or its shell would be ended
+        live = core.ptys.get(pty)
+
+        def says(cli_up, running=True):
+            _tick(core, pty)
+            return live.has_running_command() is running and ("cli" in live.row()) is cli_up
+
+        assert pump(8, lambda: says(True))
+        client.send_input(pty, b"\r")
+        assert pump(8, lambda: says(False, running=False))
+        client.send_input(pty, b"sleep 300\r")
+        assert pump(8, lambda: says(False)) and core.sessions[pty].cli_ever_ran
+        client.send_input(pty, b"\x03")
+        assert pump(8, lambda: says(False, running=False))
+        client.send_input(pty, cli.encode() + b"\r")
+        assert pump(8, lambda: says(True))
+        client.send_input(pty, b"\r")
+        assert pump(8, lambda: says(False, running=False))
+        client.send_input(pty, b"sleep 300\r")
+        assert pump(8, lambda: says(False))
+        live.cli_runs = True  # as a row the last service left could say
+        assert live.row()["cli"] is True
+        fresh = _restarted(core, tmp_path)
+        assert fresh.ptys.get(pty).has_running_command()
+        assert "cli" not in fresh.ptys.get(pty).row()
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
+
+
+@pytest.mark.parametrize("said", [True, False])
+def test_an_adoption_that_cannot_look_leaves_the_rows_word(tmp_path, monkeypatch, said):
+    from collins.service import session as session_mod
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        stage_cli("sleep 300")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        assert pump(5, lambda: _cli_up(core, pty))
+        core.ptys.get(pty).cli_runs = said
+
+        def unreadable(self):
+            raise OSError("no /proc")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(session_mod.Session, "agent_is_running", unreadable)
+            fresh = _restarted(core, tmp_path)
+        assert ("cli" in fresh.ptys.get(pty).row()) is said
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
+
+
 def test_no_client_is_told_a_minted_id(app_state, projects_dir, tmp_path, monkeypatch):
     """A subscriber with the pty attached hears of a running session with no
     id. The one it will have is in the command it was launched with, as the

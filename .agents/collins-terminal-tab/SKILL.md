@@ -1654,7 +1654,8 @@ The `Session` is the service's (spec §3.19). The pieces:
   `set_transcript_path` as a spawn's is, since
   the constructor's `jsonl_path` only aims the parser and starts no
   monitor, poll or read; running when the CLI owns the terminal) and drops the rows
-  the keeper has no pty for. A kept child's exit is the master's EOF plus
+  the keeper has no pty for, once `_note_interruption` has kept the sessions
+  of those an interruption took (below). A kept child's exit is the master's EOF plus
   the keeper's `reap` (`_reap_kept`, a timer while it lives on) and the
   kept poll of its `list` (`KEPT_POLL_MS`) for a child that died with its
   slave held (a `reap` or a `list` that lands while the child is exiting says
@@ -1769,6 +1770,32 @@ The `Session` is the service's (spec §3.19). The pieces:
   `Screen.load` judges the screen. The panel history and the transcript
   carry what a person needs after the exit; the file is what a restarted
   service adopts a live pty with (PR-3.6).
+- **An interruption** (`collins/crashresume.py`, pure;
+  `~/specs/collins/resume-after-crash.md`). The rows the keeper has no pty for
+  are the sessions a crash, a reboot or a kill took, or nothing at all, and
+  `classify` tells which from `service_runs` (the last run's boot id, its
+  keeper, `stopped`) and from what the start finds of the keeper
+  (`main.find_keeper_at_start`: the same, another, one started here over a
+  killed one's pid file or not, none). The order in `adopt_ptys` is the point:
+  the plan is on the disk, then the rows go, then this run replaces the last
+  one and empties `resume_on_start` (what a stop with no keeper ended: only
+  sessions whose row had `cli`, read for a reboot alone, by no client). A keeper
+  that can't be read stops all of it, and **one entry of its list without an
+  integer `id`, `pid` or `fd` is such a keeper**, seen in a pass before anything
+  is adopted: that pty runs, and its row passed over would be a session to start
+  again. Such a run records
+  neither its start nor its stop, so the next start is judged by the last
+  readable one. `record_stopping` is the first thing `Service.stop` does: a
+  machine that goes down a moment later was shut down, not crashed. Nothing
+  resumes a plan yet: `start_resume` logs and removes it. **Every one of these
+  writes is durable, and only they and the rows that say which session runs**
+  (`AppState.set_pty`: a row added or removed, its `session`, `minted` or
+  `cli`): a sync costs milliseconds or more on the main loop, so the rows a start
+  drops go in one ordinary save (`remove_ptys`), the plan being on the disk and
+  the run's record next. What a durable save promises ends with the next ordinary
+  one (`AppState.save`). Tests:
+  `tests/test_crashresume.py`, `tests/test_interruption.py` (a real service
+  taken through a restart, a reboot, a crash and a kill by `COLLINS_BOOT_ID`).
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable
   (`AppState.set_pty`) keeps a row per live pty in
   `state.json` (§3.8): kind, session (or `minted` until there is one),
@@ -1776,7 +1803,16 @@ The `Session` is the service's (spec §3.19). The pieces:
   and an agent's `attached` (written
   only when true: its launch attached to a background agent;
   `PtyServer.set_attached`, told by the spawn and by the host's
-  `attached_changed`). What an adopted session can't find out again has to be
+  `attached_changed`), `cli` (while the agent is what runs in it, by the
+  record's `agent_running` and never by `cli_ever_ran`, which an editor in the
+  shell it left would satisfy: `PtyServer.set_cli`, told by every `cli_changed`,
+  also when *running* has not moved, since a startup file's program can hold the
+  foreground before the CLI and any other after it, and by the adoption; a look
+  that misses the agent drops it until the next poll, on purpose undebounced: a
+  session wrongly left is better than one wrongly resumed)
+  and `fork` (its `session` is its origin's, a CLI without `--session-id`: set
+  at the spawn, never cleared, and never beside `cli`, which would say that the
+  origin ran). What an adopted session can't find out again has to be
   here: `Session.adopt` settles no launch, and without the field it offered to
   restart an attach and its busy poll never ran. The published `pty` events
   are made by `ServiceCore.table_row` and carry neither `minted` nor any of

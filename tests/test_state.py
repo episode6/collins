@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-29. Full change history: git log for this file.
 
 import json
 import os
@@ -1887,3 +1887,155 @@ def test_the_state_file_is_made_the_users_alone(app_state, monkeypatch):
     finally:
         os.umask(umask)
     assert app_state._STATE_FILE.stat().st_mode & 0o777 == 0o600
+
+
+# -- what an interruption is found by (crashresume) -------------------------------------
+
+
+def _plan(session="0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0", **more):
+    entries = [{"session": session, "state": "pending", "size": 7}]
+    when = {"found": 100.5, "down": 0, "last_up": 50.25}
+    return {"kind": "crash", **when, "entries": entries, "told": False, **more}
+
+
+def _durables(app_state, monkeypatch) -> list[bool]:
+    """Whether each write of state.json from here on is a durable one."""
+    said = []
+    real = app_state.uistate.write_json_atomic
+
+    def write(path, payload, durable=False):
+        if path == app_state._STATE_FILE:
+            said.append(durable)
+        real(path, payload, durable)
+
+    monkeypatch.setattr(app_state.uistate, "write_json_atomic", write)
+    return said
+
+
+def test_the_last_run_is_kept_per_app_id_and_moved_field_by_field(app_state, monkeypatch):
+    app, other = "com.example.A", "com.example.B"
+    state = app_state.AppState()
+    assert state.get_service_run(app) is None
+    said = _durables(app_state, monkeypatch)
+    state.set_service_run(other, boot="b1", started=5, stopped=6, keeper=None)
+    state.set_service_run(app, boot="b1", started=10.5, stopped=0, keeper=[42, 1000])
+    state.set_service_run(app, stopped=20.5)
+    assert said == [True] * 3
+    state.set_service_run(app, stopped=20.5)  # nothing moved, nothing written
+    assert len(said) == 3
+    again = app_state.AppState()
+    mine = {"boot": "b1", "started": 10.5, "stopped": 20.5, "keeper": [42, 1000]}
+    assert again.get_service_run(app) == mine
+    assert again.get_service_run(other) == {"boot": "b1", "started": 5, "stopped": 6, "keeper": None}
+    again.get_service_run(app)["keeper"].append(1)  # a copy
+    assert again.get_service_run(app)["keeper"] == [42, 1000]
+
+
+def test_the_plan_is_kept_per_app_id_until_it_is_removed(app_state, monkeypatch):
+    app, other = "com.example.A", "com.example.B"
+    state = app_state.AppState()
+    assert state.get_interruption(app) is None
+    said = _durables(app_state, monkeypatch)
+    state.set_interruption(app, _plan())
+    state.set_interruption(other, _plan(kind="reboot"))
+    again = app_state.AppState()
+    assert again.get_interruption(app) == _plan() and again.get_interruption(other) == _plan(kind="reboot")
+    again.get_interruption(app)["entries"][0]["state"] = "resumed"  # a copy
+    assert again.get_interruption(app) == _plan()
+    again.set_interruption(app, None)
+    again.set_interruption(app, None)
+    assert said == [True] * 3
+    assert app_state.AppState().interruptions == {other: _plan(kind="reboot")}
+
+
+def test_the_stamps_of_what_was_resumed_round_trip(app_state, monkeypatch):
+    one = "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+    state = app_state.AppState()
+    said = _durables(app_state, monkeypatch)
+    state.set_auto_resumed({one: 100.5, "not an id": 3})
+    state.set_auto_resumed({one: 100.5})
+    assert said == [True]
+    assert app_state.AppState().get_auto_resumed() == {one: 100.5}
+
+
+def test_what_the_file_holds_of_an_interruption_is_cleaned(app_state):
+    import json
+
+    app_state.AppState().save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text())
+    run = {"boot": "b1", "started": 1, "stopped": 0, "keeper": None}
+    data["service_runs"] = {"com.example.A": run, "com.example.B": {**run, "keeper": "x"}, "": run}
+    data["interruptions"] = {"com.example.A": _plan(), "com.example.B": _plan(kind="?")}
+    data["auto_resumed"] = ["x"]
+    path.write_text(json.dumps(data))
+    state = app_state.AppState()
+    assert state.service_runs == {"com.example.A": run}
+    assert state.interruptions == {"com.example.A": _plan()}
+    assert state.auto_resumed == {}
+
+
+def test_no_client_writes_what_an_interruption_is_found_by():
+    from collins.state import SHARED_KEYS
+
+    for name in ("service_runs", "interruptions", "auto_resumed"):
+        assert SHARED_KEYS[name].writable is False
+
+
+def test_a_ptys_row_is_durable_when_it_says_which_session_runs(app_state, monkeypatch):
+    """A row that comes or goes, and its `session`, `minted` and `cli`: what a
+    crash must not lose. Nothing else of it is worth a sync."""
+    app = "com.example.A"
+    state = app_state.AppState()
+    said = _durables(app_state, monkeypatch)
+    row = {"kind": "agent", "cwd": "/tmp", "cols": 80, "rows": 24}
+
+    def written(**fields) -> list[bool]:
+        said.clear()
+        row.update(fields)
+        state.set_pty(app, 3, {k: v for k, v in row.items() if v is not None})
+        return list(said)
+
+    assert written() == [True]  # added
+    assert written() == []
+    assert written(cols=100) == [False]
+    assert written(minted="m1") == [True]
+    assert written(minted=None, session="s1") == [True]
+    assert written(cli=True) == [True]
+    assert written(pid=77, options={"model": "opus"}, box="b", attached=True) == [False]
+    assert written(history="h", ordinal=2, owner=9, cwd="/home") == [False]
+    assert written(cli=None) == [True]
+    said.clear()
+    state.remove_pty(app, 3)
+    state.remove_pty(app, 3)
+    state.set_pty_next_id(app, 9)
+    state.set_resume_on_start(["s1"])
+    assert said == [True, False, False]
+
+
+def test_the_rows_a_start_drops_go_in_one_ordinary_write(app_state, monkeypatch):
+    app, other = "com.example.A", "com.example.B"
+    state = app_state.AppState()
+    row = {"kind": "agent", "cwd": "/tmp", "cols": 80, "rows": 24}
+    for number in (1, 2, 3):
+        state.set_pty(app, number, row)
+    state.set_pty(other, 1, row)
+    said = _durables(app_state, monkeypatch)
+    state.remove_ptys(app, [1, 3, 9])
+    assert said == [False] and app_state.AppState().get_ptys(app) == {2: row}
+    state.remove_ptys(app, [1, 3])
+    state.remove_ptys(app, [])
+    state.remove_ptys("com.example.None", [1])
+    assert said == [False]
+    state.remove_ptys(app, {2: row})
+    assert app_state.AppState().ptys == {other: {"1": row}}
+
+
+def test_a_pending_migration_ends_in_the_durable_write(app_state, monkeypatch):
+    app_state._STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    app_state._STATE_FILE.write_text("{}")
+    state = app_state.AppState()  # a reader: the split is not committed at load
+    assert state._migration_pending
+    said = _durables(app_state, monkeypatch)
+    state.set_service_run("com.example.A", boot="b1", started=1, stopped=0, keeper=None)
+    assert said == [True] and not state._migration_pending

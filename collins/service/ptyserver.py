@@ -462,6 +462,14 @@ class Pty:
         # none. In the row until the session is bound, for the next service
         # to find the transcript by.
         self.minted: str = ""
+        # Whether an agent's CLI is what runs in it now, as the service last saw
+        # (`PtyServer.set_cli`), in the row for a service that finds the row
+        # and no pty: what ran when the machine went down (crashresume).
+        self.cli_runs = False
+        # An agent's: `session` is its origin's id, a fork by a CLI that takes
+        # no id for one (`Session.fork`). Set by the spawn and never cleared.
+        # Read to refuse `cli_runs`, which would say that the origin ran.
+        self.fork = False
         # A panel shell's history: the key its file is under (a session id,
         # a new-chat draft id; None while the tab has none, or once its page
         # closed for good) and its ordinal (panelhistory's).
@@ -642,8 +650,8 @@ class Pty:
 
     def row(self) -> dict:
         """The pty table's row (§3.8), as `state.json` carries it. The `pty`
-        event names its own fields (`ServiceCore.table_row`), and `minted`
-        is none of them."""
+        event names its own fields (`ServiceCore.table_row`), and `minted`,
+        `cli` and `fork` are none of them."""
         out: dict[str, Any] = {
             "kind": self.kind,
             "cwd": self.cwd,
@@ -656,6 +664,11 @@ class Pty:
             out["session"] = self.session
         if self.minted and not self.session and self.kind != _SHELL:
             out["minted"] = self.minted
+        if self.kind != _SHELL:
+            if self.fork:
+                out["fork"] = True
+            elif self.cli_runs:
+                out["cli"] = True
         if self.box:
             out["box"] = self.box
         if self.plan:
@@ -709,6 +722,7 @@ class PtyServer:
         keeper_restart: Callable[[], keeper_mod.KeeperClient | None] | None = None,
         on_role: Callable[[Pty], None] | None = None,
         on_detach: Callable[[Pty, object], None] | None = None,
+        on_keeper: Callable[[object], None] | None = None,
     ):
         """*on_exit* hears every pty whose child exited, before its model
         is dropped and before `pty-exited` goes out; *on_output* hears
@@ -718,7 +732,9 @@ class PtyServer:
         serves a session's client reach follows the role); *on_detach*
         hears a pty and a sink each time that sink is detached from it,
         the detach this server makes itself of a sink that failed
-        included (a pty that ends detaches none: `on_exit` is its word).
+        included (a pty that ends detaches none: `on_exit` is its word);
+        *on_keeper* hears the client of a keeper that took a lost one's
+        place.
         *keeper* is the connected
         keeper every spawn goes through (None: the server forks itself),
         *keeper_restart* what brings a new one when it is lost (see the
@@ -728,6 +744,7 @@ class PtyServer:
         self._on_output = on_output
         self._on_role = on_role
         self._on_detach = on_detach
+        self._on_keeper = on_keeper
         self._record = record
         self._record_next_id = record_next_id
         self._on_event = on_event
@@ -822,6 +839,7 @@ class PtyServer:
         owner: int | None = None,
         minted: str | None = None,
         reach: dict[str, int] | None = None,
+        fork: bool = False,
     ) -> int:
         """Fork `argv` on a new pty; the new pty's id. Raises `SpawnError`
         when the child could not exec. *progress* adds the two progress
@@ -829,7 +847,8 @@ class PtyServer:
         and *ordinal* are a panel shell's history file (`Pty.history`),
         *owner* the agent pty it is a panel of (`Pty.owner`), *reach* the
         namespace *argv* joins it to (`Pty.reach`); *minted* is an agent's
-        `Pty.minted`, in its row from the first write."""
+        `Pty.minted` and *fork* its `Pty.fork`, in its row from the first
+        write."""
         if kind not in KINDS:
             raise ValueError(f"kind {kind!r}")
         if not argv:
@@ -839,6 +858,7 @@ class PtyServer:
         pty = Pty(self, pty_id, kind, cwd, cols, rows)
         pty.session, pty.box, pty.plan, pty.options = session, box, plan, options
         pty.minted = minted or ""
+        pty.fork = fork and kind != _SHELL
         pty.history, pty.ordinal = history, ordinal
         pty.owner = owner if kind == _SHELL else None
         pty.reach = dict(reach) if reach is not None and kind == _SHELL else None
@@ -900,7 +920,8 @@ class PtyServer:
         """A pty the keeper held across a service restart, made this
         server's: *row* is the pty table's (`Pty.row`: kind, cwd, size,
         session or the id it was launched with, box, plan, options, a
-        shell's history, owner and `reach`, an agent's `attached`), *master* the
+        shell's history, owner and `reach`, an agent's `attached`, `cli` and
+        `fork`), *master* the
         descriptor the keeper handed over (the server's now), *pid* the
         child, *grid* the pty's size as the keeper read it off the master
         (``TIOCGWINSZ``, the truth; the row's size is a second behind, S2
@@ -941,6 +962,8 @@ class PtyServer:
                 pty.reach, pty.reach_ended = _reach_of_row(row["reach"])
         else:
             pty.attached = row.get("attached") is True
+            pty.fork = row.get("fork") is True
+            pty.cli_runs = row.get("cli") is True and not pty.fork
         saved = read_model_file(pty.model_path())
         screen = None
         if saved is not None:
@@ -1151,6 +1174,11 @@ class PtyServer:
                 # exit stays this process's to reap (the child watch).
                 pty.kept = True
         self.keeper = fresh
+        if self._on_keeper is not None:
+            try:
+                self._on_keeper(fresh)
+            except Exception:
+                log.exception("the new keeper's listener failed")
         self._sync_kept_poll()
         return GLib.SOURCE_REMOVE
 
@@ -1309,6 +1337,15 @@ class PtyServer:
         background agent from now on, its row written when that moved."""
         if pty.attached != attached:
             pty.attached = attached
+            self._record_row(pty)
+
+    def set_cli(self, pty: Pty, running: bool) -> None:
+        """Whether the agent's CLI is what runs on *pty* from now on (not
+        another program in the shell it left), its row written when that moved;
+        never for a shell or a fork under its origin's id (`Pty.fork`)."""
+        running = bool(running) and pty.kind != _SHELL and not pty.fork
+        if pty.cli_runs != running:
+            pty.cli_runs = running
             self._record_row(pty)
 
     def set_reach_ended(self, pty: Pty) -> None:

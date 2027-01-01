@@ -63,6 +63,14 @@ blocked on their output until the next service adopts them, and
 started, or ``COLLINS_KEEPER=none``) the stop sequence is §3.10 item 1's,
 as before. A keeper lost mid-run is started again and handed every kept
 master (`PtyServer._keeper_lost`).
+
+**After a crash or a reboot** (`collins.crashresume`) the keeper went too,
+and the rows it has no pty for name the sessions that were running. The
+start tells that from an ordinary one by what the last run recorded of
+itself (its boot, its keeper, whether it began to stop) and by what it finds
+of the keeper (`find_keeper_at_start`); `ServiceCore.adopt_ptys` keeps those
+sessions before it drops the rows, and `ServiceCore.start_resume` takes them
+up once the service listens.
 """
 
 from __future__ import annotations
@@ -91,6 +99,7 @@ from .. import (
     __version__,
     apilink,
     buildinfo,
+    crashresume,
     desktopentry,
     i18n,
     is_debug_app_id,
@@ -243,16 +252,19 @@ def connect_keeper(path: str, wait_s: float = 0.0) -> keeper_mod.KeeperClient | 
         time.sleep(0.05)
 
 
-def find_or_start_keeper(app_id: str) -> keeper_mod.KeeperClient | None:
+def find_or_start_keeper(app_id: str, report: dict | None = None) -> keeper_mod.KeeperClient | None:
     """The keeper for *app_id*, connected: the one running, else one
     started here; None when none can be had (the service then forks its
     ptys itself, and a stop ends every session), or when it is off;
     `KeeperMismatch` when a keeper of another protocol holds ptys (the
-    service runs without one, touches no row and reports it)."""
+    service runs without one, touches no row and reports it). *report* is
+    given ``found``: whether one was already answering."""
     if not keeper_wanted():
         return None
     path = api_server.keeper_socket_path(app_id)
     client = connect_keeper(path)
+    if report is not None:
+        report["found"] = client is not None
     if client is not None:
         return client
     how = start_keeper_process(app_id, path)
@@ -268,6 +280,23 @@ def find_or_start_keeper(app_id: str) -> keeper_mod.KeeperClient | None:
     if client is None:
         log.warning("no keeper answered on %s within %.0f s; running without one", path, KEEPER_WAIT_S)
     return client
+
+
+def find_keeper_at_start(
+    app_id: str, before: list[int] | None, find: Callable[..., keeper_mod.KeeperClient | None]
+) -> tuple[keeper_mod.KeeperClient | None, str]:
+    """The keeper *find* (`find_or_start_keeper`) brings, and what this start
+    found of it (`crashresume.keeper_word`), where *before* is the keeper the
+    last run recorded. A pid file is read first: a keeper that ends in order
+    removes its own, one that is started here writes another."""
+    path = api_server.keeper_socket_path(app_id)
+    stale = keeper_mod.read_pid_file(path) is not None and keeper_mod.read_pid(path) is None
+    report: dict = {}
+    client = find(app_id, report=report)
+    if client is None:
+        return None, crashresume.KEEPER_NONE
+    attached = keeper_mod.client_identity(client)
+    return client, crashresume.keeper_word(before, attached, report.get("found", False), stale)
 
 
 # ---- helpers ------------------------------------------------------------------------
@@ -881,7 +910,9 @@ class Service:
         )
         # The keeper, before anything is spawned (PR-3.6); its loss mid-run
         # brings another (`PtyServer._keeper_lost`).
-        self.keeper = self._find_keeper(app_id)
+        last_run = self.core.state.get_service_run(app_id) or {}
+        self.keeper, keeper_word = find_keeper_at_start(app_id, last_run.get("keeper"), self._find_keeper)
+        self.core.set_start_facts(crashresume.boot_id(), keeper_word)
         if self.keeper is not None:
             self.core.attach_keeper(self.keeper, restart=lambda: self._find_keeper(app_id))
             log.info("the keeper is pid %s", self.keeper.pid)
@@ -942,12 +973,12 @@ class Service:
         self._refresh_agent()
         return path
 
-    def _find_keeper(self, app_id: str) -> keeper_mod.KeeperClient | None:
+    def _find_keeper(self, app_id: str, report: dict | None = None) -> keeper_mod.KeeperClient | None:
         """`find_or_start_keeper`, a mismatch recorded on the core (its
         `service.status` says `keeper_mismatch`) and answered with no
         keeper: the ruling on an older keeper that holds ptys."""
         try:
-            client = find_or_start_keeper(app_id)
+            client = find_or_start_keeper(app_id, report)
         except KeeperMismatch as exc:
             log.error("%s; running without a keeper, its ptys left as they are", exc)
             self.core.keeper_mismatch = exc.held
@@ -1022,6 +1053,7 @@ class Service:
         os.environ.pop("NOTIFY_SOCKET", None)
         self.environment.pop("NOTIFY_SOCKET", None)
         log.info("collins-service %s listening on %s", __version__, path)
+        core.start_resume()
         return path
 
     def run(self) -> int:
@@ -1047,6 +1079,7 @@ class Service:
         if self.stopping:
             return
         self.stopping = True
+        self.core.record_stopping()  # first: the machine may be going down
         sd_notify("STOPPING=1", self.notify_socket)
         try:
             self.core.stop_web()  # whoever may come from a network, first

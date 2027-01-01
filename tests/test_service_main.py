@@ -11,6 +11,7 @@ import socket
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -632,6 +633,88 @@ def test_main_exits_zero_only_for_already_running(runtime, monkeypatch, capsys):
 
     monkeypatch.setattr(service_main, "Service", Broken)
     assert service_main.main(["--app-id", "com.example.Broken"]) == 1
+
+
+# -- what a start finds of the keeper ---------------------------------------------------
+
+
+class _Keeper:
+    """A `KeeperClient` as far as its identity goes: this process."""
+
+    pid = os.getpid()
+
+
+def _word(monkeypatch, app_id, *, answers, starts=True, before=None, pid_file=None):
+    """`find_keeper_at_start`'s word where a keeper is *answers* already, or
+    is started if one *starts*."""
+    path = api_server.keeper_socket_path(app_id)
+    beside = os.path.join(os.path.dirname(path), service_main.keeper_mod.PID_NAME)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if pid_file is not None:
+        with open(beside, "w") as fh:
+            fh.write(str(pid_file))
+    elif os.path.exists(beside):
+        os.unlink(beside)
+    started = []
+
+    def connect(asked, wait_s=0.0):
+        assert asked == path
+        return _Keeper() if answers or (started and starts) else None
+
+    def start(app_id, path):
+        started.append(path)
+        with open(beside, "w") as fh:  # the new one's own, whatever was there
+            fh.write(str(os.getpid()))
+        return "spawned" if starts else None
+
+    monkeypatch.delenv("COLLINS_KEEPER", raising=False)
+    monkeypatch.setattr(service_main, "connect_keeper", connect)
+    monkeypatch.setattr(service_main, "start_keeper_process", start)
+    client, word = service_main.find_keeper_at_start(app_id, before, service_main.find_or_start_keeper)
+    assert (client is None) == (word == "none") and bool(started) == (not answers)
+    return word
+
+
+def test_the_keepers_word_at_a_start(runtime, monkeypatch):
+    app_id = "com.example.Word"
+    mine = [os.getpid(), service_main.keeper_mod.pid_start(os.getpid())]
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    assert _word(monkeypatch, app_id, answers=True, before=mine) == "same"
+    assert _word(monkeypatch, app_id, answers=True, before=[mine[0], mine[1] - 1]) == "replaced"
+    assert _word(monkeypatch, app_id, answers=True, before=None) == "replaced"
+    # One that was killed leaves its pid file, naming nothing or, by now,
+    # some process that is no keeper.
+    assert _word(monkeypatch, app_id, answers=False, before=mine, pid_file=gone.pid) == "started-stale"
+    assert _word(monkeypatch, app_id, answers=False, before=mine, pid_file=os.getpid()) == "started-stale"
+    assert _word(monkeypatch, app_id, answers=False, before=mine) == "started-clean"
+    assert _word(monkeypatch, app_id, answers=False, starts=False, before=mine) == "none"
+
+
+def test_a_service_that_wants_no_keeper_has_no_word(runtime, monkeypatch):
+    monkeypatch.setenv("COLLINS_KEEPER", "none")
+    find = service_main.find_or_start_keeper
+    assert service_main.find_keeper_at_start("com.example.None", [1, 2], find) == (None, "none")
+
+
+def test_the_stop_is_recorded_before_anything_else_of_it():
+    """The machine may be going down: what is recorded late may never be."""
+    said = []
+
+    class Core:
+        def __getattr__(self, name):
+            return lambda *a, **k: said.append(name)
+
+    service = service_main.Service.__new__(service_main.Service)
+    service.core, service.stopping, service.notify_socket = Core(), False, ""
+    service.server = SimpleNamespace(
+        stop_accepting=lambda: said.append("server"), stop=lambda: said.append("server")
+    )
+    service._stopped = lambda: None
+    service.stop()
+    assert said[0] == "record_stopping" and "stop_web" in said
+    service.stop()
+    assert said.count("record_stopping") == 1
 
 
 def test_start_sigterm_records_resume_and_removes_the_socket(tmp_path):

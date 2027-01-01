@@ -274,9 +274,10 @@ The keeper ends each child it holds (SIGHUP, then SIGKILL) and exits. A
 service stopped with no keeper ends every foreground session the way
 *Stop Sessions and Quit* does: each agent is asked to exit (the CLI's own
 exit keystrokes, a worktree dialog answered, a bounded wait, then the
-process ended for good), its session id is recorded (`resume_on_start` in
-`state.json`), and the service exits 0, so the unit does not restart it by
-itself; the next window starts it again and finds the sessions resumable.
+process ended for good), the session ids of those that were running are
+recorded (`resume_on_start` in `state.json`, until the next start), and the
+service exits 0, so the unit does not restart it by itself; the next window
+starts it again and finds the sessions resumable.
 *Restart service* runs the same stop sequence (`service.restart`) and
 exits as cleanly; the window that asked reconnects and starts it again.
 
@@ -289,12 +290,20 @@ behind them were never the service's. The keeper's unit,
 service on demand (never enabled by a package); where there is no
 systemd, or no unit, the service spawns `collins-keeper` itself, detached.
 
+The service's unit is ordered after the keeper's (`After=`), so a shutdown
+or a reboot stops the service first and the keeper, with the sessions, after
+it: the service has then recorded which sessions were running before any of
+them ends. Units written by an older Collins lack that line. The packages
+replace theirs; after a pip or pipx upgrade, run `collins --install-desktop`
+or `collins-service --install-server-units` again.
+
 ## Where things live
 
 | What | Where |
 | --- | --- |
 | The API socket | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` (0600, directory 0700) |
 | Single-instance lock | `service.lock` beside it, held for the service's life |
+| What a crash is told by | `service_runs`, `interruptions` and `auto_resumed` in `state.json`: the last run of the service, the sessions an interruption took, and when each was last resumed by itself |
 | The keeper's socket, pid and lock | `keeper.sock`, `keeper.pid` and `keeper.lock` beside it |
 | Each terminal's saved screen | `~/.local/state/collins/pty/<app id>/<pty id>.model`, written every few seconds and at a stop, read by the next service, removed when the terminal ends |
 | The local proof | `local-proof` beside it: 32 random bytes, 0600, minted at each start |

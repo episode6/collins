@@ -242,7 +242,9 @@ a keeper outlives the service by design, so a live service with one needs
 `LiveService.close()`, which stops the keeper too by the pid file beside
 its socket; `tests/test_keeper.py` is the spike's cases as tests, the pty
 server adopting through a keeper, and a real service restarted under a
-running shell). `tests/test_api_server.py` runs a real `Soup.Server` on a
+running shell). A machine that goes down is both killed and another
+`COLLINS_BOOT_ID` in `live.env` for the next `start`; `live.log` is a file for
+the service's log (`tests/test_interruption.py`). `tests/test_api_server.py` runs a real `Soup.Server` on a
 scratch socket; `test_connection.py` drives the connection manager's state
 machine with fakes, its remote path included (a `FakeTransport` whose
 forward the test kills: the start's word, the lost road, a hello failing

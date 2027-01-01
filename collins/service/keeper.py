@@ -1028,6 +1028,15 @@ def read_pid(socket_path: str) -> int | None:
     return pid
 
 
+def client_identity(client) -> list[int] | None:
+    """``[pid, start ticks]`` of the keeper *client* is connected to, which no
+    later keeper shares within one boot; None for no client, or for a keeper
+    whose start can't be read."""
+    pid = getattr(client, "pid", None)
+    start = pid_start(pid) if pid else None
+    return [pid, start] if start is not None else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="collins-keeper", description="The Collins pty keeper.")
     parser.add_argument("--app-id", default=os.environ.get("COLLINS_APP_ID") or DEFAULT_APP_ID)

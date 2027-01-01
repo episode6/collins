@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-27. Full change history: git log for this file.
+# fork. Last modified: 2026-12-29. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -56,6 +56,7 @@ from pathlib import Path
 
 from . import (
     autodelete,
+    crashresume,
     mcptools,
     newchat,
     notifycenter,
@@ -922,6 +923,27 @@ def _clean_ptys(raw: object) -> dict[str, dict[str, dict]]:
     return out
 
 
+# What of a pty's row a crash must not lose: which session runs there.
+_PTY_DURABLE = ("session", "minted", "cli")
+
+
+def _by_app(clean: Callable[[object], dict | None]) -> Callable[[object], dict[str, dict]]:
+    """The cleaner of a record kept per app id: each entry through *clean*,
+    one it answers None for dropped alone."""
+
+    def cleaner(raw: object) -> dict[str, dict]:
+        if not isinstance(raw, dict):
+            return {}
+        cleaned = {k: clean(v) for k, v in raw.items() if isinstance(k, str) and k}
+        return {k: v for k, v in cleaned.items() if v is not None}
+
+    return cleaner
+
+
+_clean_service_runs = _by_app(crashresume.clean_service_run)
+_clean_interruptions = _by_app(crashresume.clean_plan)
+
+
 def _clean_settings(raw: object) -> dict:
     if not isinstance(raw, dict):
         return {}
@@ -1027,8 +1049,8 @@ SHARED_KEYS: dict[str, SharedKey] = {
         SharedKey("session_forwards", MAP, _map_of(_is_str)),
         SharedKey("pending_detaches", MAP, _map_of(lambda v: isinstance(v, dict))),
         # The sessions a stopping service ended (§3.10 item 1, PR-1.12b):
-        # written by the service alone when it restarts or is stopped; a
-        # client reopening its tabs finds them resumable.
+        # written by the service alone as it stops, read and emptied by the
+        # next one's start.
         SharedKey("resume_on_start", LIST, _clean_set, writable=False),
         SharedKey("ptys", MAP, _clean_ptys, writable=False),
         SharedKey("pty_next_id", MAP, _clean_next_id, writable=False),
@@ -1036,6 +1058,12 @@ SHARED_KEYS: dict[str, SharedKey] = {
         # fs.paste around each top temporary directory and read at the next
         # start to remove exactly those trees.
         SharedKey("inflight_copies", LIST, _clean_inflight_copies, writable=False),
+        # What is kept for an interruption (crashresume): the last service
+        # run and the plan of the interruption found, each by app id, and
+        # when each session was last resumed by itself.
+        SharedKey("service_runs", MAP, _clean_service_runs, writable=False),
+        SharedKey("interruptions", MAP, _clean_interruptions, writable=False),
+        SharedKey("auto_resumed", MAP, crashresume.clean_auto_resumed, writable=False),
         # The service's own since PR-1.11: the history is written through
         # its notification center (notify.* and seen), the diffs' marks
         # through diff.set-notes, the pending show_diffs by the tools.
@@ -1232,8 +1260,9 @@ class AppState:
         # evidence needed to finish the pairing after a restart (see
         # service.bgagents.BackgroundAgents.replay).
         self.pending_detaches: dict[str, dict] = {}
-        # The session ids the service ended on its last stop (resumable by
-        # a client reopening them; split-service spec §3.10, PR-1.12b).
+        # The session ids the service ended on its last stop, those whose CLI
+        # ran, for the next start to judge (ServiceCore._note_interruption)
+        # and empty (split-service spec §3.10, PR-1.12b).
         self.resume_on_start: list[str] = []
         # Whether the service has looked, once, for sessions that were archived
         # while they ran by a version that left them running, and told of them
@@ -1266,6 +1295,14 @@ class AppState:
         # recorded until the tree lands or its undo removes it; the
         # service that starts next removes what is left and clears it.
         self.inflight_copies: list[dict] = []
+        # What an interruption is found and answered by (crashresume; every
+        # write of the three is durable). By app id, as the pty table is: the
+        # last service run (its boot, when it started and began to stop, its
+        # keeper) and the plan of the interruption found at a start. By
+        # session id: when each was last resumed by itself.
+        self.service_runs: dict[str, dict] = {}
+        self.interruptions: dict[str, dict] = {}
+        self.auto_resumed: dict[str, float] = {}
         # The notification history, newest first, as notifycenter records
         # ({id, session_id, title, project, kind, body, when, read, count}).
         # Messages and bells only — a finished run's synthetic row stands for
@@ -1432,6 +1469,9 @@ class AppState:
         self.ptys = _clean_ptys(data.get("ptys"))
         self.pty_next_id = _clean_next_id(data.get("pty_next_id"))
         self.inflight_copies = _clean_inflight_copies(data.get("inflight_copies"))
+        self.service_runs = _clean_service_runs(data.get("service_runs"))
+        self.interruptions = _clean_interruptions(data.get("interruptions"))
+        self.auto_resumed = crashresume.clean_auto_resumed(data.get("auto_resumed"))
         self.notifications = notifycenter.clean_records(data.get("notifications"))
         settings = dict(data.get("settings") or {})
         # Read-time, one-way migration of the auto_title_sessions switch the
@@ -1515,7 +1555,7 @@ class AppState:
             except OSError as exc:
                 log.warning("state.json not written (%s); the old setting is read as its default", exc)
 
-    def _commit_migration(self) -> None:
+    def _commit_migration(self, durable: bool = False) -> None:
         """Write the split: the backup, ui-state.json, then state.json. A
         failure (an unwritable config dir) is logged and leaves every file
         as it was and the merged view in memory; the next start retries."""
@@ -1530,7 +1570,7 @@ class AppState:
                 shutil.copy2(_STATE_FILE, backup)
             self._migration_pending = False
             self._write_ui()
-            self.save()
+            self.save(durable)
         except OSError as exc:
             self._migration_pending = True
             log.warning("state split not written (%s); will retry at the next start", exc)
@@ -1541,12 +1581,20 @@ class AppState:
         an instance on another state.json names none of this one's boxes."""
         return str(_STATE_FILE)
 
-    def save(self) -> None:
+    def save(self, durable: bool = False) -> None:
         """Write the service's half, state.json. Every mutator of a service
         key calls this; the device's half is _save_ui, and a mutator that
-        touched both calls both."""
+        touched both calls both. *durable*: synced to the disk before it
+        returns, for what has to outlive a machine that goes down (the
+        sessions that run, and what a start makes of the last run); a sync
+        costs milliseconds or more, so nothing else asks for one. It says that
+        the record was on the disk then, and no more: the next ordinary save
+        puts an unsynced file in its place, and what a power loss leaves of
+        the two is the filesystem's to say (ext4 and btrfs keep one whole;
+        elsewhere the file can be lost, and with it the record: the start
+        after finds no interruption)."""
         if self._migration_pending:
-            self._commit_migration()
+            self._commit_migration(durable)
             return
         payload = {
             "service_id": self.service_id,
@@ -1583,13 +1631,16 @@ class AppState:
             "ptys": self.ptys,
             "pty_next_id": self.pty_next_id,
             "inflight_copies": self.inflight_copies,
+            "service_runs": self.service_runs,
+            "interruptions": self.interruptions,
+            "auto_resumed": self.auto_resumed,
             "notifications": self.notifications,  # newest first; never sort
             "settings": {
                 k: v for k, v in self.settings.items()
                 if k not in DEVICE_SETTINGS and k not in self._ui_only_keys
             },
         }
-        uistate.write_json_atomic(_STATE_FILE, payload)
+        uistate.write_json_atomic(_STATE_FILE, payload, durable=durable)
         if self.on_saved is not None:
             self.on_saved()
 
@@ -2221,8 +2272,8 @@ class AppState:
     # -- what a stopping service leaves behind (§3.10, PR-1.12b)
 
     def set_resume_on_start(self, session_ids: list[str]) -> None:
-        """The sessions the service ended on its way out, for a client to
-        reopen: written by the service alone."""
+        """The sessions the service ended on its way out; none once the next
+        start has read them. Written and read by the service alone."""
         ids = [s for s in dict.fromkeys(session_ids) if isinstance(s, str) and s]
         if ids == self.resume_on_start:
             return
@@ -2275,26 +2326,44 @@ class AppState:
 
     def set_pty(self, app_id: str, pty_id: int, row: dict | None) -> None:
         """A pty's row as the service for *app_id* reports it; None removes
-        it (the pty exited). Another app id's rows are never touched."""
+        it (the pty exited). Another app id's rows are never touched. The
+        save is durable when it changes which sessions run, or what one would
+        be resumed by; a size, an owner or a history key is an ordinary one."""
         app_id = str(app_id)
         key = str(int(pty_id))
         rows = self.ptys.get(app_id) or {}
+        old = rows.get(key)
         if row is None:
             if key not in rows:
                 return
             rows = {k: v for k, v in rows.items() if k != key}
         else:
-            if rows.get(key) == row:
+            if old == row:
                 return
             rows = {**rows, key: dict(row)}
+        durable = old is None or row is None or any(old.get(k) != row.get(k) for k in _PTY_DURABLE)
         if rows:
             self.ptys = {**self.ptys, app_id: rows}
         else:
             self.ptys = {k: v for k, v in self.ptys.items() if k != app_id}
-        self.save()
+        self.save(durable=durable)
 
     def remove_pty(self, app_id: str, pty_id: int) -> None:
         self.set_pty(app_id, pty_id, None)
+
+    def remove_ptys(self, app_id: str, pty_ids: Iterable[int]) -> None:
+        """The rows a start found no pty for, in one ordinary save: what they
+        said is in the interruption's plan by then, and the durable record of
+        the run follows. Rows that come back beside a plan are merged with it."""
+        app_id = str(app_id)
+        gone = {str(int(pty_id)) for pty_id in pty_ids}
+        rows = self.ptys.get(app_id) or {}
+        left = {k: v for k, v in rows.items() if k not in gone}
+        if len(left) == len(rows):
+            return
+        others = {k: v for k, v in self.ptys.items() if k != app_id}
+        self.ptys = {**others, app_id: left} if left else others
+        self.save()
 
     def get_ptys(self, app_id: str) -> dict[int, dict]:
         """The rows of *app_id*'s service, by pty id."""
@@ -2311,6 +2380,51 @@ class AppState:
             return
         self.pty_next_id = {**self.pty_next_id, app_id: next_id}
         self.save()
+
+    # -- what an interruption is found by (crashresume)
+
+    def get_service_run(self, app_id: str) -> dict | None:
+        """The last run of *app_id*'s service, None with none on record."""
+        run = self.service_runs.get(str(app_id))
+        return copy.deepcopy(run) if run is not None else None
+
+    def set_service_run(self, app_id: str, **fields) -> None:
+        """The *fields* given of *app_id*'s run (`crashresume.
+        clean_service_run` has them all), the others as they were."""
+        app_id = str(app_id)
+        old = self.service_runs.get(app_id)
+        run = {"boot": "", "started": 0, "stopped": 0, "keeper": None, **(old or {}), **fields}
+        if run == old:
+            return
+        self.service_runs = {**self.service_runs, app_id: run}
+        self.save(durable=True)
+
+    def get_interruption(self, app_id: str) -> dict | None:
+        """The plan of the interruption *app_id*'s service found, None with
+        none (`crashresume.new_plan`)."""
+        plan = self.interruptions.get(str(app_id))
+        return copy.deepcopy(plan) if plan is not None else None
+
+    def set_interruption(self, app_id: str, plan: dict | None) -> None:
+        """The plan whole; None removes it."""
+        app_id = str(app_id)
+        if self.interruptions.get(app_id) == plan:
+            return
+        others = {k: v for k, v in self.interruptions.items() if k != app_id}
+        self.interruptions = others if plan is None else {**others, app_id: copy.deepcopy(plan)}
+        self.save(durable=True)
+
+    def get_auto_resumed(self) -> dict[str, float]:
+        """Session id -> when it was last resumed by itself."""
+        return dict(self.auto_resumed)
+
+    def set_auto_resumed(self, stamps: dict[str, float]) -> None:
+        """The stamps whole; the oldest past the bound go."""
+        stamps = crashresume.clean_auto_resumed(stamps)
+        if stamps == self.auto_resumed:
+            return
+        self.auto_resumed = stamps
+        self.save(durable=True)
 
     # -- the tree copies in flight (PR-3.6, §8)
 
