@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-28. Full change history: git log for this file.
+# fork. Last modified: 2026-12-29. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -3318,6 +3318,7 @@ class TerminalTab(Gtk.Box):
         self._client.claim(pty)
         try:
             self._view.attach(pty)
+            self.session.relinked()
             self._reach_start()
         except RequestRefused as refusal:
             if _pty_unknown(refusal):
@@ -5409,6 +5410,7 @@ class TerminalTab(Gtk.Box):
             modelmenu.effort_label(self._footer_effort) if self._footer_effort else None
         )
         weakly.connect(self._composer, "send-requested", self._on_composer_send)
+        weakly.connect(self._composer, "edited", self._on_composer_edited, drop=True)
         weakly.connect(self._composer, "close-requested", self.close_composer, drop=True)
         weakly.connect(self._composer, "dock-toggle-requested", self._toggle_composer_dock, drop=True)
         revealer = Gtk.Revealer(
@@ -5424,6 +5426,9 @@ class TerminalTab(Gtk.Box):
         self._composer_revealer = revealer
         self._content_overlay.add_overlay(revealer)
         return self._composer
+
+    def _on_composer_edited(self) -> None:
+        self.session.composing()
 
     def _on_composer_revealed(self, revealer: Gtk.Revealer, _pspec) -> None:
         if not revealer.get_child_revealed():
@@ -5447,7 +5452,8 @@ class TerminalTab(Gtk.Box):
         composer opens on the spot either way.
 
         *unasked*: the app raises it, not the user (`_reopen_for_draft`), so
-        it takes the keyboard only from the agent terminal."""
+        it takes the keyboard only from the agent terminal, and the service is
+        not told that a person writes (`ClientSession.composing`)."""
         if self._new_chat is not None:
             # The screen's composer *is* this tab's composer until the first
             # prompt goes: Ctrl+. just puts the keyboard back in it.
@@ -5458,6 +5464,8 @@ class TerminalTab(Gtk.Box):
             # revealing a hidden home strip if that's where it lives —
             # rather than raising a second box over the terminal.
             self._dock.reveal_page(self._composer_page)
+            if not unasked:
+                self.session.composing()
             return
         if not self._agent_is_running():
             self.feed_message(_("Composer: the agent isn't running in this tab"))
@@ -5467,6 +5475,8 @@ class TerminalTab(Gtk.Box):
         # first one (type_into_composer, whose keys can outrun the idle
         # below by a whole frame).
         if self.composer_open() or self._composer_opening:
+            if not unasked:
+                self.session.composing()
             self._composer.focus_view()
             return
         # A box holding a paste the CLI folded away — one of the user's
@@ -5477,6 +5487,8 @@ class TerminalTab(Gtk.Box):
             self.feed_message(_("Composer: the input box holds a paste Collins can't read"))
             return
         self._fresh_spawn = False  # what is dropped on it may still be on its way
+        if not unasked:
+            self.session.composing()  # a person is about to write, and the pty will hear nothing of it
         composer = self._ensure_composer()
         composer.set_text("")
         self._restore_stashed_draft(composer)

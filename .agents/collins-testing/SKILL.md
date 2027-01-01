@@ -486,6 +486,9 @@ prompt's text picks how the transcript ends (`wait for it`: the turn over, a bac
 command out). A plan can also be staged: `interruptions` in the
 `state.json` of a service that is not running, `found` now
 (`check_tabless_notifications.py`, for what the person is told).
+`check_crash_resume_window.py` is the same crash with a window on every session, for
+who counts as somebody: it holds the messages back with `debug_patch` of
+`resumer.READY_POLLS` until its gestures are done, so none of them races the wait.
 
 **A check ends what it started, however it ends.** `e2e_service` starts the
 service and the keeper in sessions of their own, with `PR_SET_PDEATHSIG` and with
@@ -929,11 +932,16 @@ a tab running a real CLI, kill the foreground process group
   both: `with landings(win, first, *modules)` for `first in ORDERS`
   (`scripts/e2e_focus.py`) keeps the modules' idles and runs them before the
   frame or after it; `frames(win)` waits for painted frames, not for time.
-- GTK 4 has no way to make a key event. `scripts/e2e_keys.py`'s `XKeys` has
-  the X server send one (XTEST over libxcb, so nothing the CI image lacks):
-  `XKeys.open(win)`, `focus()`, `press(keyval)`, a settle. None on Wayland,
-  where a check asserts what it can without; watch for the key with a capture
-  controller on the window, or a lost key passes for one that did nothing.
+- GTK 4 has no way to make a key event. `scripts/e2e_keys.py`'s
+  `open_keys(win)` has the display send one: the X server (XTEST over libxcb, so
+  nothing the CI image lacks), or the headless wrapper's own GNOME Shell over its
+  private bus. `focus()`, `press(keyval, ctrl=False)`, a settle. None on any other
+  Wayland display, where a check asserts what it can without; watch for the key
+  with a capture controller on the window, or a lost key passes for one that did
+  nothing. A check that needs a person at the keyboard uses these: a call of the
+  handler, or a write to the pty from another client, goes round the code that a
+  key goes through (`check_crash_resume.py` passed for as long as typing in a
+  window did not hold the message back; `check_crash_resume_window.py` has keys).
 - `GLib.idle_add` at default-idle priority never runs under CI's Xvfb (the
   frame clock never idles). Landings that reset gates must be
   `PRIORITY_DEFAULT`; checks must not assert on cosmetic idle settles.

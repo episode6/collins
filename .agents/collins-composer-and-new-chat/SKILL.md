@@ -146,6 +146,18 @@ composing over a working agent is the point. (The old
 `composer_new_sessions` auto-show setting is gone — the new-chat screen is
 where a first prompt is written — and `AppState._load` drops a saved copy.)
 
+**The service is told when a person begins to write** (`ClientSession.composing`, the
+request `composing`; once per pty and link, `relinked` saying it again, and owed
+while there is no pty yet, until the setter of `pty` says it): nothing of a
+prompt reaches the pty before it is sent, and the resumer would type its message behind
+it. Said by `open_composer` unless `unasked`, which covers the button, the shortcut and
+a typed letter, and by the view's `edited`, which is `text-changed` for a change a person
+made. **`edited` is told by who sets the text, not by a key** (`ComposerView._own_edit`),
+so that a paste, a drop and a spelling correction count. A new place where the *window*
+puts text in the box (a restore, a seed, an emptying) goes through `set_text` /
+`seed_text` / `take_text`, or into `_own_edit` itself: outside it, a draft that came back
+by itself reads as a person, and the session is never told to go on.
+
 **Drafts.** `capture_composer_draft` / `restore_composer_draft` round-trip the
 text through `AppState.set_session_draft` on tab close, switch and quit; a
 floating composer is raised again for it (`_reopen_for_draft`: once per adopted

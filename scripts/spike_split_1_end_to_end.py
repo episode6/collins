@@ -372,7 +372,8 @@ def headless_bus_address() -> str | None:
     bus read off its environment. None when there is no such process, when
     its bus does not answer, or when its bus is the session bus (by address
     or by the id the bus gives for itself)."""
-    display = os.environ.get("WAYLAND_DISPLAY", "")
+    # A path once a check has a runtime directory of its own (e2e_service).
+    display = os.path.basename(os.environ.get("WAYLAND_DISPLAY", ""))
     if not display.startswith("collins-e2e-"):
         return None
     wanted = f"--wayland-display={display}".encode()

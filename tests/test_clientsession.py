@@ -379,6 +379,77 @@ def test_the_cut_is_begun_and_called_off_by_handle(mirror):
     assert session.begin_cut() == "cut-4" and session.cut_refusal is None
 
 
+def test_a_person_who_writes_is_said_once_per_pty_and_link(mirror):
+    session, client = mirror
+    word = {"t": "composing", "pty": 7}
+    session.relinked()
+    assert client.sent == []  # nobody has
+    session.composing()
+    session.composing()
+    assert client.sent == [word]
+    assert session.touched is False  # it puts nothing in the box
+    session.relinked()  # another service maybe, which nobody has told
+    session.composing()
+    assert client.sent == [word, word]
+    session.pty = 8
+    session.composing()
+    assert client.sent[2:] == [{"t": "composing", "pty": 8}]
+    session.exited = True
+    session.relinked()
+    session.composing()
+    assert len(client.sent) == 3
+
+
+def test_a_service_that_does_not_know_who_writes_is_not_asked_again(mirror):
+    session, client = mirror
+    client.refuse.add("composing")
+    session.composing()
+    client.land()
+    session.composing()
+    assert client.sent == [{"t": "composing", "pty": 7}]
+
+
+def test_who_writes_before_there_is_a_pty_is_said_once_there_is_one():
+    client = FakeClient()
+    session = ClientSession(request=client.request, send=client.send, provider=ClaudeProvider())
+    session.composing()
+    session.composing()
+    assert client.sent == []
+    session.apply(event())  # by whichever road the pty comes
+    assert client.sent == [{"t": "composing", "pty": 7}]
+    session.composing()
+    session.pty = None
+    session.pty = 7
+    session.pty = 8  # owed once: another pty hears of it at the next change
+    assert client.sent == [{"t": "composing", "pty": 7}]
+
+
+def test_a_session_that_nobody_wrote_to_owes_nothing(mirror):
+    session, client = mirror
+    session.pty = 8
+    assert client.sent == []
+
+
+def test_nothing_is_owed_after_the_exit(mirror):
+    session, client = mirror
+    session.exit()
+    session.composing()
+    session.pty = None
+    session.composing()
+    session.exited = False
+    session.pty = 8
+    assert client.sent == []
+
+
+def test_what_is_owed_is_not_said_without_the_family(monkeypatch):
+    client = FakeClient()
+    session = ClientSession(request=client.request, send=client.send, provider=ClaudeProvider())
+    session.composing()
+    monkeypatch.setattr(apilink, "has", lambda cap: False)
+    session.pty = 7
+    assert client.sent == []
+
+
 def test_a_draft_goes_back_through_the_service(mirror):
     session, client = mirror
     client.replies["draft.restore"] = {"restored": True}
@@ -433,6 +504,7 @@ def test_with_no_family_the_session_sends_none_of_their_requests(mirror, no_fami
     session, client = mirror
     assert session.begin_cut() is None
     session.cancel_cut()
+    session.composing()
     session.request_update(True)
     session.relocate_transcript("/x")
     session.set_transcript_path("/x")

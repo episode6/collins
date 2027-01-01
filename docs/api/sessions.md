@@ -154,6 +154,11 @@ that day from the wire section of that feature's design, used as a source of
 facts only, by the author of the service's side of it, who had that code and the
 service's core open. They say what a client is told and when; the tool, its
 bound and the period of Collins' look are in the section's informative paragraph.
+The section "A prompt being written" and the clause that points to it from the
+page's opening were added on 2026-12-29 from the design of that request, used as
+a source of facts only, by the author of both of Collins' ends of it, who had that
+code open. It says what a client says and when, and what a server may make of it;
+what Collins does with it is in its one informative paragraph.
 -->
 
 # Session facts
@@ -172,12 +177,14 @@ reading Collins' code. The
 [appendix](#appendix-claude-code-as-observed) collects the facts about
 Claude Code itself that such a reading rides on.
 
-Three sections stand apart from the facts. [Client reach](#client-reach) is
+Four sections stand apart from the facts. [Client reach](#client-reach) is
 the contract of the `reach` family, by which a client lends a session its
 network or its machine, [Session environment](#session-environment) that
-of the `env` family, the variables a session starts with, and
+of the `env` family, the variables a session starts with,
 [Panel shells](#panel-shells) that of the shells beside a session: how long
-one lives, and how a client finds it again.
+one lives, and how a client finds it again, and
+[A prompt being written](#a-prompt-being-written) how a server hears of a
+person whose words have not reached the pty.
 
 The companion page, [the terminal contract](./terminal), says what a server does to
 a pty's byte stream; this one says what it reads off the session. The split
@@ -1391,6 +1398,42 @@ other does, but for the few its sandbox takes away or sets itself (`HOME`, and
 an ssh or gpg agent's socket among them). An agent that the CLI's own daemon
 runs in the background was started by that daemon, and has the daemon's
 environment, not these.
+
+## A prompt being written
+
+**Meaning.** A client can have a box of its own to write a prompt in, where
+nothing reaches the pty until the prompt is sent. To the server the session
+then looks as if nobody were at it: no input has arrived and the CLI's box is
+empty. The `composing` request, of the `composer` family, says that somebody is:
+a person has begun to write to this session at this client.
+
+**A client**
+
+- sends it when a person opens such a box, or makes the first change to its
+  text (a key, a paste, a drop), whichever comes first; at once, and not
+  when the prompt is sent.
+- never sends it for text it put in the box by itself: a saved draft it
+  restores, or what a `cut` returned. A box that the client raises by itself is
+  nobody writing.
+- sends it once for a pty on a connection. It says it again on the next
+  connection, which may be to another run of the server.
+- takes a refusal as no answer, and shows nothing: a server older than the
+  request does not know it (`unknown`).
+
+**A server**
+
+- answers it for an agent session's pty with no fields, however often it is said.
+- types nothing for it, and changes nothing that it reports about the session.
+- may hold back what it would type into the session by itself, for as long as
+  the session has this pty. There is no request that takes it back: that the box
+  is empty again does not say that the person has gone.
+
+It is no lock. What a client asks to have typed (`prompt`, `send`, `write`) is
+typed as ever.
+
+*Informative.* Collins' service types one thing by itself, the message that tells
+a session a crash interrupted to go on, and only where a setting asks for it. It
+does not send that to a session somebody has begun to write to.
 
 ## Panel shells
 

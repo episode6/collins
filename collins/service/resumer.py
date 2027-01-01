@@ -50,8 +50,9 @@ for two seconds, or not at all (`unsent`):
 - **Never twice.** `sent` is on the disk before the first key, and an entry that has
   a word on its message gets no other. A start sends nothing that an earlier one owed:
   the session has run on since, and nothing left says what was typed into it.
-- **Never behind a person.** Input from anybody, a turn, or a close under way ends
-  it, and so does a transcript that says somebody had the session since it went down
+- **Never behind a person.** Input from anybody, a turn, a close under way, or a
+  person writing in a window's composer (`SessionRecord.composing`: no key of that
+  reaches the pty) ends it, and so does a transcript that says somebody had the session since it went down
   (`crashresume.added`): a pty's record knows only its own time.
 - **Not into a loop.** A message is stamped as a launch is, so a session that a client
   opened is not told to go on twice in three hours.
@@ -798,7 +799,7 @@ class Resumer:
         elif self._core.state.is_sandboxed(entry["session"]) and not session.sandboxed:
             self._close(message, "no-box")
             return
-        elif session.turn_seen or session.pty.had_input() or session.closing:
+        elif session.turn_seen or session.pty.had_input() or record.composing or session.closing:
             self._close(message, "somebody")
             return
         elif session.turn_pending() or not session.takes_prompt():

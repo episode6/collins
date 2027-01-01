@@ -1,6 +1,7 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
-"""Real key presses for a check, on X11 (CI's Xvfb).
+"""Real key presses for a check: `open_keys`, on X11 (CI's Xvfb) and on the
+headless compositor of `with-headless-display.sh`.
 
 GTK 4 has no way to make a key event, so what a key does on its road through
 the window can only be seen with one the display server sent. XTEST sends
@@ -8,11 +9,14 @@ them, asked for here through libxcb, which GTK already links: libXtst is not
 in the CI image. A key goes to the X server's input focus, which with no
 window manager is nobody's until it is set, so `focus` sets it.
 
-There is nothing of the kind on Wayland: `XKeys.open` is None there, and a
-check says so.
+Wayland has nothing of the kind, but the headless GNOME Shell takes keys over
+D-Bus (`ShellKeys`): on its own private bus alone, since the same call on the
+session bus types into the user's desktop. On any other Wayland display
+`open_keys` is None, as `XKeys.open` is on all of them, and a check says so.
 """
 
 import ctypes
+import time
 
 import gi
 
@@ -75,15 +79,24 @@ class XKeys:
         self._xcb.xcb_set_input_focus(self._conn, _POINTER_ROOT, xid, 0)
         self._xcb.xcb_flush(self._conn)
 
-    def press(self, keyval: int) -> None:
-        """Press and release the key that types *keyval*, no modifier held."""
+    def _keycode(self, keyval: int) -> int:
         found, keys = self._win.get_display().map_keyval(keyval)
         if not found:
             raise ValueError(f"no key types {Gdk.keyval_name(keyval)}")
-        for kind in (_PRESS, _RELEASE):
+        return keys[0].keycode
+
+    def press(self, keyval: int, ctrl: bool = False) -> None:
+        """Press and release the key that types *keyval*, with no modifier held
+        but Ctrl when *ctrl* says so."""
+        key = self._keycode(keyval)
+        events = [(_PRESS, key), (_RELEASE, key)]
+        if ctrl:
+            held = self._keycode(Gdk.KEY_Control_L)
+            events = [(_PRESS, held), *events, (_RELEASE, held)]
+        for kind, keycode in events:
             # xTestFakeInputReq: libxcb fills in the opcodes and the length.
             body = ctypes.create_string_buffer(36)
-            body[4], body[5] = kind, keys[0].keycode
+            body[4], body[5] = kind, keycode
             # libxcb uses the two vectors before the one it is handed.
             vectors = (_Iovec * 3)()
             vectors[2] = _Iovec(ctypes.addressof(body), 36)
@@ -93,3 +106,78 @@ class XKeys:
 
     def close(self) -> None:
         self._xcb.xcb_disconnect(self._conn)
+
+
+class ShellKeys:
+    """The same through the headless compositor, which gives its keys to the
+    window it holds active (`spike_split_1_end_to_end.Input`, which finds that
+    compositor's own bus and refuses the session's)."""
+
+    @classmethod
+    def open(cls, win):
+        from gi.repository import Gio, GLib
+        from spike_split_1_end_to_end import Input
+
+        try:
+            return cls(win, Input(Gio, GLib))
+        except GLib.Error:
+            return None
+
+    def __init__(self, win, pointer_and_keys):
+        self._win, self._input = win, pointer_and_keys
+        self._ready = False
+
+    def _plug_in(self) -> None:
+        """The shell's seat has no keyboard until it is sent a first key, and that
+        key is lost on the window, which has yet to hear of the keyboard: a Shift
+        goes first, and the next key waits until the window has one."""
+        seat = self._win.get_display().get_default_seat()
+        for down in (True, False):
+            self._input.key(Gdk.KEY_Shift_L, down)
+        self._ready = self._spin(lambda: bool(seat.get_capabilities() & Gdk.SeatCapabilities.KEYBOARD))
+        self._spin(lambda: False, 0.3)  # its word that the keyboard is in the window comes after
+
+    def focus(self) -> None:
+        """Have the shell make the window active, by a click in the middle of
+        its header bar when it is not."""
+        if not self._ready:
+            self._plug_in()
+        if self._win.is_active():
+            return
+        self._win.maximize()
+        self._spin(lambda: self._win.is_maximized())
+        for down in (45, 60, 30):  # below the shell's own top bar
+            self._input.motion(-5000, -5000)
+            self._input.motion(self._win.get_width() / 2, down)
+            self._input.button(True)
+            self._input.button(False)
+            if self._spin(self._win.is_active):
+                return
+
+    @staticmethod
+    def _spin(done, for_s: float = 2.0) -> bool:
+        from gi.repository import GLib
+
+        context, until = GLib.MainContext.default(), time.monotonic() + for_s
+        while not done() and time.monotonic() < until:
+            while context.pending():
+                context.iteration(False)
+            time.sleep(0.01)
+        return done()
+
+    def press(self, keyval: int, ctrl: bool = False) -> None:
+        held = [Gdk.KEY_Control_L] if ctrl else []
+        for key in held:
+            self._input.key(key, True)
+        self._input.key(keyval, True)
+        self._input.key(keyval, False)
+        for key in held:
+            self._input.key(key, False)
+
+    def close(self) -> None:
+        self._input.stop()
+
+
+def open_keys(win):
+    """What types into *win* on the display it is on, or None."""
+    return XKeys.open(win) or ShellKeys.open(win)

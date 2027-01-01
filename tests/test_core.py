@@ -1058,6 +1058,42 @@ def test_a_cut_seeds_the_box_and_refuses_a_foreign_paste(server, tmp_path):
     assert handle not in record.cuts
 
 
+def test_a_person_who_writes_is_remembered_for_the_records_life(server, tmp_path):
+    """`composing`: the resumer types nothing into such a session by itself.
+    Neither the composer closing nor its client going takes it back, and it says
+    nothing of another session."""
+    client = server.connect(lambda *a: None, lambda e: None, device="laptop")
+    pty, _screen = _ready_agent(server, client, tmp_path)
+    other, _screen = _ready_agent(server, client, tmp_path)
+    record = server.core.sessions[pty]
+    assert record.composing is False
+    assert client.request({"t": "composing", "pty": pty}) == {}
+    assert record.composing is True and server.core.sessions[other].composing is False
+    assert not record.session.pty.had_input()  # it is no input
+    client.request({"t": "cut.cancel", "pty": pty})
+    client.request({"t": "detach", "pty": pty})
+    assert record.composing is True
+    with pytest.raises(loopback.RequestRefused):
+        client.request({"t": "composing", "pty": 9999})
+
+
+def test_an_adopted_session_has_nobody_writing(tmp_path, monkeypatch):
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    fresh = None
+    try:
+        stage_cli("sleep 300")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        client.request({"t": "composing", "pty": pty})
+        assert core.sessions[pty].composing is True
+        fresh = _restarted(core, tmp_path)
+        assert fresh.sessions[pty].composing is False
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.5)
+
+
 def test_a_cut_whose_text_would_not_frame_is_refused_before_the_erase(server, tmp_path, monkeypatch):
     """D55 over the loopback: a box whose text, expanded, is over the `cut`
     event's byte budget is not cut. The `cut` request is refused with a

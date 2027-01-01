@@ -456,7 +456,7 @@ CAP_JOBS = "jobs"  # job.start, job.cancel, job
 CAP_USAGE = "usage"  # usage.get, models.*, icon.save
 CAP_BACKGROUND = "background"  # close's background mode, store.forward, the item's background fields
 CAP_SHELLS = "shells"  # spawn's shell kind, panel.*, clear
-CAP_COMPOSER = "composer"  # cut, cut.cancel, draft.restore, send, switch, mention, composer
+CAP_COMPOSER = "composer"  # cut, cut.cancel, composing, draft.restore, send, switch, mention, composer
 CAP_INTERNAL = "internal"  # what the Collins service keeps for its own window
 # Client reach: a session routes to a network of one of its clients, or runs a
 # command on that client's machine, over streams the service opens to the
@@ -1680,6 +1680,14 @@ _TABLE: tuple[MessageType, ...] = (
         "Call a cut off: the composer closed, or the box holds its text again.",
         family=CAP_COMPOSER, level=3,
         request=_request({"pty": _req(_PTY), "handle": _ID}),
+    ),
+    MessageType(
+        "composing",
+        "A person has begun to write to this session at this client, in a box of the client's own: nothing "
+        "of it has reached the pty. A client says it once per pty and connection, and never for text it put "
+        "in that box by itself.",
+        family=CAP_COMPOSER, level=3,
+        request=_request({"pty": _req(_PTY)}),
     ),
     MessageType(
         "draft.restore",
@@ -4045,7 +4053,8 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
     CAP_COMPOSER: Conformance(
         "The composer",
         "Lifting the text out of the CLI's input box and putting it back, switching the model or effort, "
-        "and mentioning a file.",
+        "and mentioning a file. When a client says `composing` is in "
+        "[A prompt being written](./sessions#a-prompt-being-written).",
         session_fields=("entered", "foreign_paste", "prompt_block"),
     ),
     CAP_INTERNAL: Conformance(

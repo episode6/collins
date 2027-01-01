@@ -31,6 +31,7 @@ as a different place rather than a better view of the same one.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 
 import gi
@@ -112,6 +113,9 @@ class ComposerView(Gtk.Box):
         # host that keeps the draft on disk (the new-chat screen) listens
         # to; the terminal's overlay never needs it and never connects.
         "text-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # The same, for a change a person made: a key, a paste, a drop, a
+        # correction. Not one the window makes by itself (`_own_edit`).
+        "edited": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(
@@ -152,7 +156,8 @@ class ComposerView(Gtk.Box):
         self._image_session = image_session
 
         self._buffer = GtkSource.Buffer()
-        weakly.connect_fn(self._buffer, "changed", self, lambda view, _buffer: view.emit("text-changed"))
+        self._own_edits = 0  # programmatic sets under way (`_own_edit`)
+        weakly.connect(self._buffer, "changed", self._on_changed, drop=True)
         # No language, no brackets: this is prose bound for a prompt, and
         # the one GtkSource behavior wanted from the buffer is that
         # libspelling's adapter is built for it.
@@ -333,11 +338,29 @@ class ComposerView(Gtk.Box):
 
     # -- text ------------------------------------------------------------------
 
+    def _on_changed(self) -> None:
+        self.emit("text-changed")
+        if not self._own_edits:
+            self.emit("edited")
+
+    @contextlib.contextmanager
+    def _own_edit(self):
+        """Around a set of the window's own, which nobody wrote: a restored
+        draft, the cut's seed, the emptying of a close or a send. Told by who
+        sets and not by a key, so that whatever a person has for putting text
+        in counts as theirs."""
+        self._own_edits += 1
+        try:
+            yield
+        finally:
+            self._own_edits -= 1
+
     def set_text(self, text: str) -> None:
         """Seed the box (the cut CLI prompt on open), cursor at the end.
         Whole-buffer writes retire the preview strip too: the mentions the
         thumbs annotated just went with the old text."""
-        self._buffer.set_text(text)
+        with self._own_edit():
+            self._buffer.set_text(text)
         self._buffer.place_cursor(self._buffer.get_end_iter())
         self._clear_previews()
 
@@ -352,7 +375,8 @@ class ComposerView(Gtk.Box):
         held is above, and typing carries on from what was just cut. An
         empty box — the ordinary case — makes this a plain seeding.
         """
-        self._buffer.insert(self._buffer.get_end_iter(), text)
+        with self._own_edit():
+            self._buffer.insert(self._buffer.get_end_iter(), text)
         self._buffer.place_cursor(self._buffer.get_end_iter())
         self._view.scroll_to_mark(self._buffer.get_insert(), 0.0, False, 0.0, 0.0)
 
@@ -365,7 +389,8 @@ class ComposerView(Gtk.Box):
         """Read and clear the box — closing and sending both empty it —
         and the preview strip with it (see set_text)."""
         text = self.peek_text()
-        self._buffer.set_text("")
+        with self._own_edit():
+            self._buffer.set_text("")
         self._clear_previews()
         return text
 
