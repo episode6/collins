@@ -415,7 +415,7 @@ def step_catalog() -> bool:
     # This one's app id has no unit, so what it says of itself is set here.
     after = (
         "After a crash or restart of the service's machine. Continue also tells sessions that were "
-        "working to go on, which spends tokens with nobody watching."
+        "working, or waiting on background work, to go on, which spends tokens with nobody watching."
     )
     check("the row says when", state["resume"].get_subtitle() == after, state["resume"].get_subtitle())
     said = {}

@@ -481,7 +481,9 @@ in the check's environment as `start_keeper` reads it, not in the service's); an
 `COLLINS_RESUME_SETTLE_S` / `COLLINS_RESUME_STAGGER_S` / `COLLINS_RESUME_TAKEN_S`
 shorten the resumer's waits, beside the debug API alone. Its shim's transcripts carry
 the real time, since a session is told to go on only within a day of its last record,
-and it says that it is at work with OSC 9;4, which is how a message is seen taken. A plan can also be staged: `interruptions` in the
+and it says that it is at work with OSC 9;4, which is how a message is seen taken; its
+prompt's text picks how the transcript ends (`wait for it`: the turn over, a background
+command out). A plan can also be staged: `interruptions` in the
 `state.json` of a service that is not running, `found` now
 (`check_tabless_notifications.py`, for what the person is told).
 

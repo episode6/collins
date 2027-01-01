@@ -551,9 +551,10 @@ downloads of each version, see the
   nothing typed into them. One that goes down again within three hours of that
   stays stopped. A notification says what became of them, and goes to the
   *Notification command* when no window is there. *Resume interrupted sessions* in
-  Preferences → *Token use* turns it off, or, with *Continue*, also sends the ones
-  that were at work a message to pick up where they left off, once and never behind
-  anything you typed; that spends tokens with nobody watching, so it is not the default. The service starts with the first window
+  Preferences → *Token use* turns it off, or, with *Continue*, also sends the
+  ones that were at work, or waiting on background work, a message to pick up
+  where they left off, once and never behind anything you typed; that spends
+  tokens with nobody watching, so it is not the default. The service starts with the first window
   unless its unit is enabled: that row says so, and `collins-service --check` has a
   `start at boot:` and a `resume:` line. See
   [The service](/guide/service#after-a-crash-or-a-reboot).

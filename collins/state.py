@@ -145,8 +145,8 @@ DEFAULT_SETTINGS = {
     # What the service does at start with the sessions whose CLI ran when the
     # machine went down or their processes were killed (crashresume,
     # service/resumer): nothing, resume them, or resume them and tell the ones
-    # that were working to go on. `continue` types a prompt with nobody
-    # watching: it is disclosed in Preferences, Token use.
+    # that were working, or waiting on background work, to go on. `continue`
+    # types a prompt with nobody watching: it is disclosed in Preferences, Token use.
     "resume_interrupted_sessions": crashresume.REOPEN,
     # Retitle a session to its newest pull request's title as PRs are
     # detected (see SessionStore.apply_pr_title). Fills the generated-name

@@ -1840,13 +1840,25 @@ The `Session` is the service's (spec §3.19). The pieces:
     judge's, and is true in idle sessions too. It reads `size` bytes and no more,
     the length the transcript had before anything was resumed. In doubt a session
     was not working.
+  - `waiting` (`crashresume._Tasks`) is the background commands and subagents started
+    and not over, by the CLI's records of either, as 2.1.358 writes them: two ways to
+    start; to end, TaskStop's own result and a notification, a `user` line, an
+    attachment or a `queue-operation`. **An end it does not see is an idle session told
+    to go on**, so a new CLI's shapes are worth a look. One rule says which notification
+    ends a task (`_ends`): any with a status, but for a subagent `waiting on its own
+    background work` and the `killed` … `was stopped` that a dying CLI writes for the
+    tasks that go with it. It reads the status before the summary, and the summary by
+    its end: the summary quotes the command. The note written at a resume ends its
+    tasks, and lies past `size`. Whatever is left running counts, a dev server
+    too. What Monitor runs does not.
   - `_finish` posts the rows (`_tell`), saves `told`, then removes the plan, so a
     start that dies in between tells nobody twice. With a message open the plan stays
     until that is settled (`_end`), and `told_messages` is saved the same way. `require_box` can refuse after
     that: `_no_box` then says so for that session alone, unless the service stops.
 - **The message** (`continue`; `Resumer._owe`, `_deliver`, `_try_to_send`, `_send`) is
   typed into somebody's agent with nobody watching. An entry is owed one in the step
-  that makes it `resumed` or `running`, off the facts read at the start, and every
+  that makes it `resumed` or `running`, off the facts read at the start (`working`, or
+  `waiting` with an ending of its own to the text), and every
   way of not knowing (no `size`, a reading that took over 60 s, no time in the
   transcript, one over a day old) owes none. A timer of its own, 500 ms, looks at
   each. What to keep:

@@ -328,6 +328,37 @@ WORKING = {
     "automatic-compaction": True,
     "subagent-lines": False,
     "torn-last-line": True,
+    # background work, §3.8.2
+    "command-left": False,
+    "subagent-left": False,
+    "both-left": False,
+    "command-left-in-a-turn": True,
+    "command-ended": False,
+    "command-ended-in-a-turn": False,
+    "command-stopped-by-the-agent": False,
+    "command-stopped-by-the-user": False,
+    "command-ended-and-queued": False,
+    "command-died-with-the-cli": False,
+    "command-noted-as-lost": False,
+    "command-stopped-for-memory": False,
+    "quoting-command-died": False,
+    "task-with-an-event": False,
+    "subagent-ended": False,
+    "subagent-waits-itself": False,
+    "subagents-own-command": False,
+    "torn-end-of-command": False,
+}
+# Those that leave some of it open, and how much.
+WAITING = {
+    "command-left": 1,
+    "subagent-left": 1,
+    "both-left": 2,
+    "command-left-in-a-turn": 1,
+    "command-died-with-the-cli": 1,  # said to be stopped, and by nobody: the task that was lost
+    "quoting-command-died": 1,  # the same, whatever the command itself says
+    "task-with-an-event": 1,
+    "subagent-waits-itself": 1,
+    "torn-end-of-command": 1,
 }
 
 
@@ -343,7 +374,7 @@ def test_every_transcript_there_is_asked_about():
 @pytest.mark.parametrize("name", WORKING)
 def test_whether_a_session_was_at_work(name):
     facts = facts_of(name)
-    assert facts.working is WORKING[name] and facts.waiting == 0
+    assert facts.working is WORKING[name] and facts.waiting == WAITING.get(name, 0)
 
 
 def test_when_a_session_last_wrote():
@@ -400,6 +431,161 @@ def test_a_summary_opens_nothing_even_when_it_says_a_person_wrote_it(tmp_path):
     path = tmp_path / "t.jsonl"
     path.write_text(json.dumps(line))
     assert not crashresume.transcript_facts(path, path.stat().st_size).working
+
+
+# -- the background work it was waiting on --------------------------------------------------
+
+ID = "b0a1"
+
+
+def started(task=ID, **more) -> dict:
+    return {"type": "user", "toolUseResult": {"stdout": "", "backgroundTaskId": task}, **more}
+
+
+def launched(agent=ID, **more) -> dict:
+    return {"type": "user", "toolUseResult": {"status": "async_launched", "agentId": agent, **more}}
+
+
+def about(*tasks, status="completed", summary="make ended") -> str:
+    ids = "".join(f"<task-id>{task}</task-id>" for task in tasks)
+    said = f"{ids}<status>{status}</status><summary>{summary}</summary>"
+    return f"<task-notification>{said}</task-notification>"
+
+
+def noted(text, **more) -> dict:
+    said = {"role": "user", "content": text}
+    return {"type": "user", "message": said, "origin": {"kind": "task-notification"}, **more}
+
+
+def attached(prompt, **more) -> dict:
+    made = {"type": "queued_command", "commandMode": "task-notification", "prompt": prompt, **more}
+    return {"type": "attachment", "attachment": made}
+
+
+def queued(content, operation="enqueue") -> dict:
+    return {"type": "queue-operation", "operation": operation, "content": content}
+
+
+STOPPED = {"type": "user", "toolUseResult": {"task_id": ID, "task_type": "local_bash"}}
+
+
+@pytest.fixture
+def left_open(tmp_path):
+    """How much a transcript of these records leaves open."""
+
+    def count(*records) -> int:
+        path = tmp_path / "t.jsonl"
+        path.write_text("".join(json.dumps(record) + "\n" for record in records))
+        return crashresume.transcript_facts(path, path.stat().st_size).waiting
+
+    return count
+
+
+@pytest.mark.parametrize("record", [
+    started(), launched(), started(backgroundOutputPath="/tmp/out"),
+    launched("a" * 64),
+], ids=["command", "subagent", "more", "long"])
+def test_what_opens_a_task(left_open, record):
+    assert left_open(record) == 1
+
+
+@pytest.mark.parametrize("record", [
+    started(""), started(None), started(7), started([ID]), started("b" * 65), started(isSidechain=True),
+    {**started(), "type": "assistant"}, {"type": "user", "backgroundTaskId": ID},
+    {"type": "user", "toolUseResult": "backgroundTaskId"}, {"type": "user", "toolUseResult": None},
+    {"type": "user", "toolUseResult": [{"backgroundTaskId": ID}]},
+    launched(""), launched(None), launched({}), launched(status="completed"), launched(status=[]),
+    # what a compaction says of one that runs on
+    {"type": "attachment", "attachment": {"type": "task_status", "taskId": ID, "status": "running"}},
+])
+def test_what_opens_none(left_open, record):
+    assert left_open(record) == 0
+
+
+@pytest.mark.parametrize("record", [
+    noted(about(ID)), noted(about(ID), isMeta=True), noted(about(ID), turnOrigin="task_notification"),
+    {**noted(about(ID), turnOrigin="task_notification"), "origin": None},
+    noted([{"type": "text", "text": about(ID)}, "x"]), noted(about("b0a2", ID)),
+    attached(about(ID)), attached([{"type": "text", "text": about(ID)}]),
+    STOPPED, {"type": "user", "toolUseResult": {"task_id": ID, "task_type": None}},
+    queued(about(ID)), queued(about("b0a2", ID)),
+])
+@pytest.mark.parametrize("opened", [started(), launched()], ids=["command", "subagent"])
+def test_what_closes_it(left_open, opened, record):
+    assert left_open(opened, record) == 0
+    # What it says of one that nobody knows is nothing, and it says it once.
+    assert left_open(record, opened, record, record, started("b0a3")) == 1
+
+
+@pytest.mark.parametrize("record", [
+    noted(about("b0a2")), noted("b0a1 ended"), noted(None), noted(7), {**noted(""), "message": about(ID)},
+    noted(about(ID), isSidechain=True), {**noted(about(ID)), "origin": {"kind": "human"}},
+    {**noted(about(ID)), "origin": "task-notification"}, {**noted(about(ID)), "type": "assistant"},
+    attached(about(ID), commandMode="prompt"), attached(about(ID), type="task_status"),
+    attached({"text": ID}),
+    {"type": "attachment", "attachment": about(ID)},
+    {"type": "user", "toolUseResult": {"task_id": ID}},
+    {"type": "user", "toolUseResult": {"task_id": [ID], "task_type": "local_bash"}},
+    queued(about(ID), "remove"), queued(about(ID), "dequeue"), queued([about(ID)]), queued(None),
+    {"type": "queue-operation"},
+])
+def test_what_does_not(left_open, record):
+    assert left_open(started(), record) == 1
+
+
+WAITS = "Agent \"look\" is waiting on its own background work"
+
+
+@pytest.mark.parametrize("shape", [noted, attached, queued])
+@pytest.mark.parametrize("text, still_open", [
+    (about(ID), 0),
+    (about(ID, status="failed"), 0),
+    (about(ID, status="stopped", summary="make was stopped"), 0),
+    (about(ID, status="killed", summary="make was stopped by the user"), 0),
+    (about(ID, status="killed", summary="make was stopped by Claude"), 0),
+    (about(ID, status="killed", summary="make was stopped because the system is running low on memory"), 0),
+    (about(ID, status="killed", summary="make was done away with"), 0),
+    (about(ID, status="over"), 0),
+    (f"<task-id>{ID}</task-id><status>completed</status>", 0),
+    # It went down with the CLI, which said so, whatever the command says itself.
+    (about(ID, status="killed", summary="make was stopped"), 1),
+    (about(ID, status="killed", summary="'stopped by the user <status>completed</status>' was stopped"), 1),
+    # A subagent that is there still; one that only speaks of such words is not.
+    (about(ID, summary=WAITS), 1),
+    (about(ID, summary=f"'{WAITS}' finished"), 0),
+    # An event, whatever it tells of.
+    (f"<task-id>{ID}</task-id><summary>half way</summary><event>so far</event>", 1),
+    (f"<task-id>{ID}</task-id><summary><status>completed</status></summary>", 1),
+    (f"<task-id>{ID}</task-id>", 1),
+])
+def test_which_notification_ends_a_task(left_open, shape, text, still_open):
+    assert left_open(started(), shape(text)) == still_open
+
+
+def test_a_task_started_again_is_open_again(left_open):
+    assert left_open(started(), noted(about(ID)), started()) == 1
+
+
+def test_only_so_many_open_tasks_are_counted(left_open, monkeypatch):
+    """Past that the oldest are forgotten: fewer, never more."""
+    monkeypatch.setattr(crashresume, "_TASKS_MAX", 3)
+    tasks = [started(f"b{n}") for n in range(5)]
+    assert left_open(*tasks) == 3
+    assert left_open(*tasks, noted(about("b0", "b1"))) == 3
+    assert left_open(*tasks, noted(about("b2", "b4"))) == 1
+
+
+@pytest.mark.parametrize("name", ["command-noted-as-lost", "command-died-with-the-cli"])
+def test_what_is_said_of_a_lost_task_past_the_length_it_had(name):
+    """The CLI says one thing as it dies, which ends nothing wherever it falls,
+    and another as it is resumed, which would: it falls past the length."""
+    path = FIXTURES / f"{name}.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    size = sum(map(len, lines[:5]))  # to the end of the turn
+    before = crashresume.transcript_facts(path, size)
+    assert before == facts_of("command-left") and before.waiting == 1
+    gained = crashresume.added(path, size)
+    assert not gained.somebodys and gained.resumed is (name == "command-noted-as-lost")
 
 
 # -- what was written since ----------------------------------------------------------------
@@ -472,25 +658,33 @@ deployed, published or sent), and do not repeat an action that already happened.
 - A login may need the person: if gh or another tool says it is not logged in, stop and say so; do not work \
 around it.
 
-Then pick up where you left off."""
+{go_on}"""
+GO_ON = "Then pick up where you left off."
+GO_ON_WAITING = """\
+You had finished your turn and were waiting for background work that had not reported back (2, by Collins' \
+count). It was stopped with everything else and will not report. Check whether each had finished, start \
+again what is still needed, and then pick up where you left off."""
 
 
+@pytest.mark.parametrize("working, waiting, go_on", [
+    (True, 0, GO_ON), (False, 2, GO_ON_WAITING), (True, 2, GO_ON),
+], ids=["working", "waiting", "both"])
 @pytest.mark.parametrize("kind, what", [
     ("reboot", "the machine was shut down or restarted"),
     ("crash", "the machine went down without warning (a crash, a reset or a power loss)"),
     ("killed", "the processes that ran it were killed"),
 ])
-def test_the_message_whole(monkeypatch, kind, what):
+def test_the_message_whole(monkeypatch, kind, what, working, waiting, go_on):
     """Reviewed text (~/specs/collins/resume-after-crash.md §3.8.1): it is
     typed into agents with nobody watching."""
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     try:
-        facts = crashresume.TranscriptFacts(working=True, last_at=1798884240.5)
+        facts = crashresume.TranscriptFacts(working=working, waiting=waiting, last_at=1798884240.5)
         said = crashresume.message(kind, facts, 1798893000.0)
     finally:
         monkeypatch.undo()
         time.tzset()
-    assert said == MESSAGE.replace("{what}", what)
+    assert said == MESSAGE.replace("{what}", what).replace("{go_on}", go_on)
     # Typed as one paste: no key among it, and nothing the paste's cleaning takes out.
     assert all(char.isprintable() or char == "\n" for char in said)

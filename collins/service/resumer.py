@@ -7,7 +7,8 @@ up, `ServiceCore.start_resume` has a `Resumer` work through it
 (``~/specs/collins/resume-after-crash.md`` §3.7): each session is resumed as a
 person resumes it from the sidebar or a phone, by the same request down the same
 road (`ServiceCore.resume_request`, `ServiceCore.ask`), and nothing is typed. With the
-setting at `continue` the ones that were at work are then told to go on.
+setting at `continue` the ones that were at work, or waiting on background work, are
+then told to go on.
 
 **It starts processes with nobody watching**, from a record that may be old, beside
 clients doing the same. So:
@@ -42,8 +43,9 @@ of by itself.
 **The message** (§3.8, `crashresume.message`) is the one prompt Collins submits with
 nobody asking, and it spends the person's tokens. A session is owed one (`due`) as it
 turns out to run again, whoever started it, when its transcript says that it was at
-work less than a day ago. Each is delivered on a timer of its own beside the launches,
-into a box that has been free for two seconds, or not at all (`unsent`):
+work less than a day ago, or had ended its turn with background work still out. Each
+is delivered on a timer of its own beside the launches, into a box that has been free
+for two seconds, or not at all (`unsent`):
 
 - **Never twice.** `sent` is on the disk before the first key, and an entry that has
   a word on its message gets no other. A start sends nothing that an earlier one owed:
@@ -541,15 +543,15 @@ class Resumer:
             landed(({}, {}))
 
     def _launch_in_order(self) -> None:
-        """Those that were at work first, then the newest; those nothing is known
-        of last."""
+        """Those that were at work first, then those that waited on background work,
+        then the newest; those nothing is known of last."""
         facts = self._facts or {}
 
         def place(entry: dict) -> tuple:
             known = facts.get(entry["session"])
             if known is None:
-                return 2, 0.0
-            return 0 if known.working else 1, -(known.last_at or 0.0)
+                return 3, 0.0
+            return 0 if known.working else 1 if known.waiting else 2, -(known.last_at or 0.0)
 
         for entry in self._pending():
             # One that runs is somebody's still, and settled as that at its turn.
@@ -727,16 +729,16 @@ class Resumer:
     # -- the messages ----------------------------------------------------------------------
 
     def _owe(self, entry: dict, stamps: dict[str, float]) -> None:
-        """The entry has just been settled. One that runs again and was at work
-        when it went down is owed the message, unless that was long ago. One that
-        somebody else started had no look from the loop guard yet: *stamps* is
-        what it goes by, without one of a launch that came to nothing. In a plan
-        an earlier start left, one that ran before this start did anything gets
-        none: no service saw what was typed into it."""
+        """The entry has just been settled. One that runs again and was at work, or
+        waiting on background work, when it went down is owed the message, unless
+        that was long ago. One that somebody else started had no look from the loop
+        guard yet: *stamps* is what it goes by, without one of a launch that came to
+        nothing. In a plan an earlier start left, one that ran before this start did
+        anything gets none: no service saw what was typed into it."""
         if entry["state"] not in (RESUMED, RUNNING) or entry.get("message"):
             return
         facts = (self._facts or {}).get(entry["session"])
-        if facts is None or not facts.working or facts.last_at is None:
+        if facts is None or facts.last_at is None or not (facts.working or facts.waiting > 0):
             return
         if self._clock() - facts.last_at > crashresume.CONTINUE_MAX_AGE_S:
             return

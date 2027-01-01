@@ -15,15 +15,17 @@ machine's restart played by another ``COLLINS_BOOT_ID``.
 6. the service and the keeper stopped in order, no reboot: nothing comes back;
 7. with *Resume interrupted sessions* off, a crash starts nothing;
 8. with it at *Continue*, the ones that were at work are told to go on, once each:
-   also one that a client shows and nobody types into. Not one that was idle, one
-   that ends in the CLI's note on a lost task, nor one that somebody typed into
-   first; and one that starts no turn is said not to have been asked.
+   also one that a client shows and nobody types into, and, in words of its own, one
+   that had ended its turn with a background command still running. Not one that was
+   idle, one whose lost command the CLI had already accounted for, nor one that
+   somebody typed into first; and one that starts no turn is said not to have been
+   asked.
 
 After 3, 4, 7 and 8 the notification history has the rows that say so.
 
 `claude` is a shim that draws the CLI's empty box and, at its first prompt,
 writes a transcript whose turn never ends, or ends, or is a dialog's (`be deaf`).
-It says of itself which process it is
+Resumed with a background command out, it writes the CLI's note on that. It says of itself which process it is
 and what it was started with, which is what "one CLI" is counted by. What a plan's
 entries come to otherwise is `tests/test_resumer.py`'s.
 
@@ -102,10 +104,21 @@ def line(kind, **more):
     }) + "\n"
 
 transcript = folder / (sid + ".jsonl")
-deaf = transcript.exists() and "be deaf" in transcript.read_text(encoding="utf-8")
+said = transcript.read_text(encoding="utf-8") if transcript.exists() else ""
+deaf = "be deaf" in said
+
+def lost():
+    """The CLI's own word on a background command that went down with it."""
+    text = "<task-notification><task-id>b0a1</task-id><status>stopped</status></task-notification>"
+    return line("user", origin={"kind": "task-notification"}, message={"role": "user", "content": text})
+
 # The empty box: the glyph and a no-break space, at the start of a row.
 sys.stdout.write("\r\x1b[K\u276f\u00a0")
 sys.stdout.flush()
+if "backgroundTaskId" in said and "<task-id>" not in said:
+    time.sleep(0.3)
+    with open(transcript, "a", encoding="utf-8") as fh:
+        fh.write(lost())
 buf = b""
 while True:
     got = os.read(0, 4096)
@@ -119,15 +132,19 @@ while True:
         # A turn that never ends: the prompt and a command that runs on.
         folder.mkdir(parents=True, exist_ok=True)
         use = {"type": "tool_use", "id": "toolu_01", "name": "Bash", "input": {"command": "make"}}
-        over = text in ("finish it", "leave a task")
+        out = text in ("wait for it", "lose a task")  # a command that runs on in the background
+        over = out or text == "finish it"
         with open(transcript, "a", encoding="utf-8") as fh:
             fh.write(line("user", turnOrigin="human", message={"role": "user", "content": text}))
             fh.write(line("assistant", message={"role": "assistant", "model": "m", "content": [use]}))
+            if out:
+                got = {"type": "tool_result", "tool_use_id": "toolu_01", "content": "running"}
+                started = {"backgroundTaskId": "b0a1"}
+                fh.write(line("user", toolUseResult=started, message={"role": "user", "content": [got]}))
             if over:
                 fh.write(line("system", subtype="turn_duration", durationMs=5))
-            if text == "leave a task":
-                note = {"role": "user", "content": "<task-notification>make was stopped</task-notification>"}
-                fh.write(line("user", origin={"kind": "task-notification"}, message=note))
+            if text == "lose a task":
+                fh.write(lost())
         sys.stdout.write("\r\ndone\r\n" if over else "\x1b]9;4;3;\x07\r\nworking\r\n")
         sys.stdout.flush()
 '''
@@ -411,9 +428,9 @@ try:
 
     # 8. told to go on
     link.call({**entry, "value": "continue"})
-    prompts = ("build it", "finish it", "leave a task", "be deaf", "build that", "build more")
-    asked, idle, lost, deaf, touched, seen = six = [start_session(prompt) for prompt in prompts]
-    check("six sessions run", all(six) and all(len(clis(each)) == 1 for each in six), rows())
+    prompts = ("build it", "finish it", "lose a task", "be deaf", "build that", "build more", "wait for it")
+    asked, idle, lost, deaf, touched, seen, waited = every = [start_session(prompt) for prompt in prompts]
+    check("seven sessions run", all(every) and all(len(clis(each)) == 1 for each in every), rows())
     crash()
     os.environ["COLLINS_RESUME_SETTLE_S"] = "5"  # two are a client's before their turn comes
     boot("boot-5")
@@ -431,20 +448,26 @@ try:
         window.send_event({"t": "resize", "pty": its_pty, "cols": size, "rows": 31})
         e2e_service.settle(200)
     check("the plan is worked through", settled(), plan())
-    for name, session in (("one that was at work", asked), ("one that a client shows", seen)):
+    for name, session, ends in (
+        ("one that was at work", asked, "\n\nThen pick up where you left off."),
+        ("one that a client shows", seen, "\n\nThen pick up where you left off."),
+        ("one that waited on a command", waited, "still needed, and then pick up where you left off."),
+    ):
         said = typed_into(session)
         begins = "\x1b[200~[Collins] This session was interrupted: the machine went down without warning"
-        whole = said.startswith(begins) and said.endswith("pick up where you left off.\x1b[201~\r")
+        whole = said.startswith(begins) and said.endswith(f"{ends}\x1b[201~\r")
         check(f"{name} is told to go on, once", whole and said.count("[Collins]") == 1, repr(said))
-    for name, session in (("one that was idle", idle), ("one that ends in the note on a lost task", lost)):
+    check("and what it waited on", "had not reported back (1, by" in typed_into(waited), typed_into(waited))
+    told_nothing = (("one that was idle", idle), ("one whose lost task was accounted for", lost))
+    for name, session in told_nothing:
         check(f"{name} is told nothing", len(clis(session)) == 1 and typed_into(session) == "", typed_into(session))
     check("nor is one that somebody typed into", typed_into(touched) == "h", repr(typed_into(touched)))
     check("one that takes no notice is told once", typed_into(deaf).count("[Collins]") == 1, typed_into(deaf))
     check(
         "the person is told who was asked, and who was not",
         [body for _title, _session, body, _read in news()[3:]] == [
-            "Sessions resumed after the machine went down unexpectedly (4): be deaf, build it, leave a task, …",
-            "Asked to go on where they left off (2): build more, build it",
+            "Sessions resumed after the machine went down unexpectedly (5): be deaf, build it, wait for it, …",
+            "Asked to go on where they left off (3): build more, build it, wait for it",
             "Resumed, but not asked to go on (2): build that, be deaf",
         ],
         news()[3:],
