@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
+import subprocess
 from pathlib import Path
 
 from .. import desktopentry
@@ -22,6 +24,8 @@ from .. import desktopentry
 UNIT = desktopentry.UNIT
 KEEPER_UNIT = desktopentry.KEEPER_UNIT
 UNITS = desktopentry.UNITS
+
+ENABLED_TIMEOUT_S = 5
 
 FIX = "collins-service --install-server-units writes them"
 
@@ -144,6 +148,32 @@ def is_active(unit: str = UNIT) -> bool | None:
     if status == 0:
         return True
     return False if status in (3, 4) else None
+
+
+def is_enabled(unit: str = UNIT) -> bool | None:
+    """Whether systemd starts *unit* by itself; None when systemctl cannot say
+    (none, no user manager to ask, no answer in `ENABLED_TIMEOUT_S`). Any state
+    it names that is not ``enabled`` is a no: ``enabled-runtime`` too, which is
+    over at the next boot. So is a unit it does not know where it names that
+    (``not-found``); a systemd that prints nothing on stdout then reads as None."""
+    if shutil.which("systemctl") is None:
+        return None
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-enabled", unit],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=ENABLED_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    state = result.stdout.strip()
+    if not state:
+        return None
+    return result.returncode == 0 and state == "enabled"
 
 
 def verdict() -> str:

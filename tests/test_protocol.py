@@ -192,7 +192,7 @@ STATE_KEY_HOMES = {
     "env": {"session_envs"},
 }
 STATUS_FIELD_HOMES = {
-    0: {"version", "protocol", "ptys", "busy", "clients", "started", "pid", "cli", "home"},
+    0: {"version", "protocol", "ptys", "busy", "clients", "started", "pid", "cli", "home", "autostart"},
     "sandbox": {"sandbox", "live"},
     "prs": {"gh"},
     "internal": {"keeper", "keeper_mismatch", "keeper_unread", "keeper_held", "unkept"},
@@ -349,11 +349,15 @@ def test_mark_caps_mirror_the_stores_caps():
 
 
 def test_post_kinds_are_the_notifications_a_client_has_to_make():
-    """Not a finished run, the word that archived sessions still run, nor the
-    web interface's: those are the service's to say."""
+    """Not a finished run, the word that archived sessions still run, the web
+    interface's, nor the one on interrupted sessions: those are the service's
+    to say."""
     from collins import notifycenter
 
-    own = {notifycenter.KIND_FINISHED, notifycenter.KIND_ARCHIVED_RUNNING, notifycenter.KIND_WEB}
+    own = {
+        notifycenter.KIND_FINISHED, notifycenter.KIND_ARCHIVED_RUNNING, notifycenter.KIND_WEB,
+        notifycenter.KIND_INTERRUPTED,
+    }
     assert p.POST_KINDS == notifycenter.KINDS - own
 
 
@@ -1393,6 +1397,7 @@ REPLIES = {
         "gh": "logged-out",
         "cli": "/home/u/.local/bin/claude",
         "home": "/home/u",
+        "autostart": "login",
         "keeper": 4243,
         "unkept": 1,
         "keeper_mismatch": 0,

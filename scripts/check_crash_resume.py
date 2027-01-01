@@ -15,6 +15,8 @@ machine's restart played by another ``COLLINS_BOOT_ID``.
 6. the service and the keeper stopped in order, no reboot: nothing comes back;
 7. with *Resume interrupted sessions* off, a crash starts nothing.
 
+After 3, 4 and 7 the notification history has the one row that says so.
+
 `claude` is a shim that draws the CLI's empty box and, at its first prompt,
 writes a transcript whose turn never ends. It says of itself which process it is
 and what it was started with, which is what "one CLI" is counted by. What a plan's
@@ -168,6 +170,13 @@ def plan() -> dict | None:
     return on_disk().get("interruptions", {}).get(APP_ID)
 
 
+def news() -> list[tuple]:
+    """The rows on what a crash did, the oldest first."""
+    history = on_disk().get("notifications", [])  # the newest first
+    kept = [row for row in reversed(history) if row["kind"] == "interrupted"]
+    return [(row["title"], row["session_id"], row["body"], row["read"]) for row in kept]
+
+
 def told(what: str = "up") -> list[dict]:
     """What the shims said of themselves, in order."""
     try:
@@ -295,6 +304,8 @@ try:
     check("the session runs again by itself", until(lambda: row_of(one)[0] not in ("", first_pty)), rows())
     second_pty, _row = row_of(one)
     check("the plan is gone", until(lambda: plan() is None), plan())
+    went = "Sessions resumed after the machine went down unexpectedly (1): build it"
+    check("the person is told, once", news() == [("Collins", "", went, False)], news())
     [resumed, *more] = clis(one) or [{"args": []}]
     check("exactly one CLI", not more and resumed["args"] != [], told())
     check("resumed by its id", resumed["args"][:2] == ["--resume", one], resumed["args"])
@@ -310,6 +321,8 @@ try:
     boot("boot-3")
     check("the plan is worked through", settled(), plan())
     check("a session resumed a moment ago stays stopped", clis(one) == [] and rows() == {}, rows())
+    held = "Sessions stopped again soon after an automatic resume, and left stopped (1): build it"
+    check("and is said to be", news()[1:] == [("Collins", "", held, False)], news())
     check("its stamp stands", on_disk().get("auto_resumed", {}).get(one) == stamp, on_disk().get("auto_resumed"))
 
     # 5. a service that dies alone
@@ -352,6 +365,8 @@ try:
     boot("boot-4")
     check("with the setting off the plan is worked through", settled(), plan())
     check("and nothing is started", clis(four) == [] and rows() == {}, rows())
+    off = "Sessions stopped when the machine went down unexpectedly (1): build it"
+    check("which is all there is to tell of since", news()[2:] == [("Collins", "", off, False)], news())
     check("nor stamped", four not in on_disk().get("auto_resumed", {}), on_disk().get("auto_resumed"))
 finally:
     signal.alarm(0)

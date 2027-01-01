@@ -116,6 +116,15 @@ Without lingering, your systemd user manager, `$XDG_RUNTIME_DIR` and the
 service with every session in it end when your last ssh login closes.
 Where polkit asks for an administrator, run it with `sudo`.
 
+The service starts when a window connects. To have it start with the machine
+instead, so that a reboot [brings the sessions
+back](./service#after-a-crash-or-a-reboot) before you connect, enable its unit
+once it is installed (`--check`, in step 6, says whether it is):
+
+```bash
+systemctl --user enable collins-service.service
+```
+
 ## 4. Install and log in to Claude Code on the box
 
 Install Claude Code on the box as its
@@ -171,6 +180,8 @@ What it prints, by how you installed it in step 2:
 ```text [Ubuntu PPA]
 service:      0.2.0, app id com.episode6.Collins
 lingering:    on
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
@@ -184,6 +195,8 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```text [Fedora COPR]
 service:      0.2.0, app id com.episode6.Collins
 lingering:    on
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
@@ -197,6 +210,8 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```text [Debian .deb]
 service:      0.2.0, app id com.episode6.Collins
 lingering:    on
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
@@ -210,6 +225,8 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```text [RPM download]
 service:      0.2.0, app id com.episode6.Collins
 lingering:    on
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
@@ -223,6 +240,8 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```text [pipx]
 service:      0.2.0, app id com.episode6.Collins
 lingering:    on
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
@@ -236,6 +255,8 @@ units:        /home/you/.local/share/systemd/user/collins-service.service
 ```text [From a checkout]
 service:      0.2.0, app id com.episode6.Collins
 lingering:    on
+start at boot: no (enable it: systemctl --user enable collins-service.service; without a login at boot also: loginctl enable-linger you)
+resume:       reopen
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)

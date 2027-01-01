@@ -357,6 +357,8 @@ WEB_NOT_SAVED_MSGID = N_(
     "revoke again."
 )
 WEB_TITLE = N_("Web interface")
+# The title of the rows on what a crash or a reboot took (`_interrupted_notify`).
+INTERRUPTED_TITLE = N_("Collins")
 
 
 # What a refused `close {mode: background}` says for each of the gate's
@@ -544,6 +546,9 @@ class ServiceCore:
         self.gh_status: str | None = None
         self._gh_checking = False
         self._gh_wanted = 0  # bumped by each drop of the answer (check_gh)
+        # When the service starts by itself (`protocol.AUTOSTARTS`), as `main`
+        # learnt it once at the start; None until then or where it can't be told.
+        self.autostart: str | None = None
         self._sweep_source = 0
         self._orphan_sweep_refused = False  # logged once (sweep_orphan_uploads)
         # The e2e probe (D27): served only when the service runs with the
@@ -605,6 +610,7 @@ class ServiceCore:
         self._keeper_word = crashresume.KEEPER_NONE
         self._run_recorded = False
         self._resumer: resumer.Resumer | None = None  # while there is a plan (start_resume)
+        self._interruption_found = False  # this start made the plan, not the last one
 
     # -- the keeper and the adoption (PR-3.6, §3.10 item 2)
 
@@ -649,6 +655,7 @@ class ServiceCore:
             return
         left = self.state.get_interruption(self.app_id)
         plan = crashresume.new_plan(kind, entries, prev, time.time(), left)
+        self._interruption_found = True  # in memory whatever becomes of the write
         try:
             self.state.set_interruption(self.app_id, plan)
         except OSError as exc:
@@ -710,6 +717,7 @@ class ServiceCore:
         try:
             self._resumer = resumer.Resumer(
                 self,
+                found_now=self._interruption_found,
                 settle_s=seconds("COLLINS_RESUME_SETTLE_S", resumer.SETTLE_S, self.debug),
                 stagger_s=seconds("COLLINS_RESUME_STAGGER_S", resumer.STAGGER_S, self.debug),
             )
@@ -2343,6 +2351,8 @@ class ServiceCore:
         fields["reach"] = self.reach_status()[: protocol.ARG_TEXT_MAX]
         if self.gh_status is not None:
             fields["gh"] = self.gh_status[: protocol.SHORT_MAX]
+        if self.autostart is not None:
+            fields["autostart"] = self.autostart
         keeper = self.ptys.keeper
         if keeper is not None and keeper.connected and isinstance(keeper.pid, int) and keeper.pid > 0:
             # The keeper's pid (PR-3.6): with one, a restart keeps every pty
@@ -3508,6 +3518,15 @@ class ServiceCore:
         if self.notifications is not None:
             self.notifications.post(notifycenter.KIND_WEB, "", WEB_TITLE, "", msgid, args)
             self.notifications.sink(notifycenter.KIND_WEB, "", WEB_TITLE, "", english(msgid, args))
+
+    def _interrupted_notify(self, msgid: str, args: dict, *, always: bool = False) -> None:
+        """What became of sessions that a crash or a reboot took (`resumer`),
+        told as `_web_notify` tells; with *always* the notify_command runs
+        whoever is subscribed."""
+        if self.notifications is not None:
+            kind, title = notifycenter.KIND_INTERRUPTED, INTERRUPTED_TITLE
+            self.notifications.post(kind, "", title, "", msgid, args)
+            self.notifications.sink(kind, "", title, "", english(msgid, args), always=always)
 
     @staticmethod
     def _no_web(message: protocol.Message) -> dict:

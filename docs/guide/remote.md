@@ -235,7 +235,9 @@ an active login; where polkit asks for an administrator instead, run it as
   a logout that tears the session down. `loginctl enable-linger` is the
   first step on a box with no desktop; `--check`'s `lingering:` line
   says `off` with the command to run, for your user, until it is done (it
-  is a note, not a failure: the exit status stays 0).
+  is a note, not a failure: the exit status stays 0). Its `start at boot:` line
+  says whether the service starts with the box, or only when a window
+  connects.
 - **`claude` on the login shell's `PATH`.** The service starts terminals
   with your login shell's environment, so `~/.local/bin/claude` is found
   the way your shell finds it: both the login profile
@@ -273,9 +275,10 @@ a finished run is in the notification bell when the next window
 connects, and nothing more. For a box you leave running, set **Notification
 command** in Preferences → *Service* (`notify_command`): the service runs
 it, on the box, for each of those (and for a phone
-[paired](./features#pair-a-phone) with the box's web interface) while no window
-is attached, with the
-notification in `COLLINS_NOTIFY_KIND` (`message`, `finished`, `web`, or `test`),
+[paired](./features#pair-a-phone) with the box's web interface, and for what became
+of [sessions a crash or a reboot took](./service#after-a-crash-or-a-reboot)) while no
+window is attached, with the
+notification in `COLLINS_NOTIFY_KIND` (`message`, `finished`, `web`, `interrupted`, or `test`),
 `COLLINS_NOTIFY_TITLE`, `COLLINS_NOTIFY_BODY`, `COLLINS_NOTIFY_SESSION`,
 `COLLINS_NOTIFY_PROJECT` and `COLLINS_NOTIFY_URL` (the session's claude.ai
 page if it has been under Remote Control, else empty; the body and title

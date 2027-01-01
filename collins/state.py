@@ -272,9 +272,10 @@ DEFAULT_SETTINGS = {
     # exactly as picked, symlinks unexpanded, so the installer's stable
     # launcher survives the CLI's self-updates. "" = rely on PATH alone.
     "claude_cli_path": "",
-    # The command the service runs for a notify_user call, a counted finish or
-    # a phone paired with the web interface when no client is attached
-    # (service/notifications.py, split
+    # The command the service runs for a notify_user call, a counted finish,
+    # a phone paired with the web interface or what became of the sessions a
+    # crash took when no client is attached, and always for the ones the loop
+    # guard left stopped (service/notifications.py, split
     # spec section 3.13): an argv template, split with shlex and never
     # run through a shell, with COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION,
     # _PROJECT and _URL in its environment. "" = nothing runs. Read by
@@ -691,6 +692,18 @@ def setting_allowed(key: str, value: object) -> bool:
     if key in ENV_SETTINGS:
         return isinstance(value, list) and sessionenv.clean(value) == (value, [])
     return key not in SETTING_CHOICES or value in SETTING_CHOICES[key]
+
+
+def stored_setting(key: str):
+    """Service setting *key* as state.json has it, for a program that is no
+    service (`collins-service --check`): the file is read and nothing else is,
+    or migrated, or written. The default for a file that is not there or that
+    can't be read, and for a word the setting does not take."""
+    try:
+        value = json.loads(_STATE_FILE.read_text(encoding="utf-8"))["settings"][key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULT_SETTINGS[key]
+    return value if setting_allowed(key, value) else DEFAULT_SETTINGS[key]
 
 
 def _ui_state_file() -> Path:

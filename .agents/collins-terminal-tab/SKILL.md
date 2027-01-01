@@ -1802,10 +1802,10 @@ The `Session` is the service's (spec §3.19). The pieces:
   stop with no keeper runs the loop on for up to `STOP_BOUND_S`, and again in
   `_stop_services`). It works through the plan once: the store's first scan
   (`SessionStore.scanned`, not the first `refreshed`: a title that lands redraws
-  the rows before it), 5 s, then what needs no launch all at once (a plan over
-  `PLAN_STALE_S` old, the setting, and only then the guard, `unbound`
-  with no transcript, archived with its project or alone, gone, no CLI, over 20 of
-  one plan, what an earlier start got to included), then the
+  the rows before it), 5 s, then what needs no launch all at once (`unbound`
+  with no transcript, archived with its project or alone, gone; then a plan of an
+  earlier start over `PLAN_STALE_S` old; the setting; and only then the guard, no
+  CLI, over 20 of one plan, what an earlier start got to included), then the
   transcripts on a thread for the order, then a launch at a time. **The next
   launch waits for this one's `cli_ever_ran`**, for 30 s at most, and never comes
   less than 3 s after it. What to keep when changing it:
@@ -1830,6 +1830,9 @@ The `Session` is the service's (spec §3.19). The pieces:
     judge's, and is true in idle sessions too. It reads `size` bytes and no more,
     the length the transcript had before anything was resumed. In doubt a session
     was not working.
+  - `_finish` posts the rows (`_tell`), saves `told`, then removes the plan, so a
+    start that dies in between tells nobody twice. `require_box` can refuse after
+    that: `_no_box` then says so for that session alone, unless the service stops.
   Tests: `tests/test_resumer.py` (a fake core and clock over a real state),
   `tests/fixtures/crashresume/`, `scripts/check_crash_resume.py`.
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable

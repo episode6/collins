@@ -40,7 +40,10 @@ subscriber list): for a `notify_user` call at once, and for a counted
 finish once the session has stood idle for the `notify_finish_delay`
 setting (`finishpush.FinishPush` holds it until then), and for a word of the
 web interface's at once (kind `web`: a phone paired, pairing paused; no session,
-project or URL, and the phone's own name in the body); with
+project or URL, and the phone's own name in the body), as for what became of the
+sessions a crash or a reboot took (kind `interrupted`, the same way). One row goes to
+the command **whoever is subscribed** (`always`): the sessions left stopped because
+they went down again soon after they were resumed. With
 `COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION`, `_PROJECT` and `_URL`
 (the session's claude.ai page, `remotelink`, empty for a session that has
 never been under Remote Control; read from the transcript on the run's thread) in
@@ -320,14 +323,17 @@ class ServiceNotifications:
         project: str,
         body: str,
         transcript: Path | None = None,
+        *,
+        always: bool = False,
     ) -> bool:
         """A notification for nobody to see: runs the notify_command, off
-        the loop, when one is set and no client is subscribed. *transcript*
+        the loop, when one is set and no client is subscribed (or, with
+        *always*, whoever is). *transcript*
         is the session's, read on the run's thread for its Remote Control
         address. Returns whether a run was started. Never raises."""
         try:
             template = self.command()
-            if not template or self._has_clients():
+            if not template or (self._has_clients() and not always):
                 return False
             environment = self._environment()
             run = self._run

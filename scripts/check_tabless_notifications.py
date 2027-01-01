@@ -27,7 +27,11 @@ and calls `notify_user` through the real stdio shim when told to:
 - a phone paired with the web interface is a card in Collins and a desktop
   notification away from it, one for each, which goes when its row is read; one
   paired before the window was there is announced by the launch, and never
-  again after a reconnect.
+  again after a reconnect;
+- what became of the sessions a crash took is told the same way: with no window
+  there it is a row and a run of the `notify_command` (a script of this check's),
+  and the launch announces it. A session left stopped by the loop guard goes to
+  the command with the window subscribed too, and nothing else does.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_notifications.py
@@ -65,12 +69,13 @@ RPC = f"{E2E}/rpc"  # the request / reply files between this script and the stub
 NO_ID = f"{E2E}/no-id"  # while this file is there the stub writes no transcript
 ARCHIVED = str(uuid.uuid4())  # an old session of the repo, archived later on
 MOVED = str(uuid.uuid4())  # another, which goes on as the session under test
+LEFT = str(uuid.uuid4())  # a third, nobody's business until a crash takes it
 
 for path in (f"{E2E}/projects", f"{E2E}/chats", BIN, RPC, REPO):
     os.makedirs(path, exist_ok=True)
 _FOLDER = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
 os.makedirs(_FOLDER)
-for old in (ARCHIVED, MOVED):
+for old in (ARCHIVED, MOVED, LEFT):
     with open(f"{_FOLDER}/{old}.jsonl", "w", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": old,
                              "timestamp": "2026-12-01T09:00:00.000Z",
@@ -81,12 +86,41 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 PAIRED = {"id": "paired-before", "kind": "web", "session_id": "", "title": "Web interface",
           "project": "", "body": "A phone", "msgid": "A phone", "when": time.time() - 60, "read": False}
 MISSED = {**PAIRED, "id": "missed", "kind": "message", "session_id": ARCHIVED, "title": "old"}
+STATE = f"{E2E}/config/collins/state.json"
+COMMAND = f"{BIN}/tell"  # the notify_command: a line for each run
+RAN = f"{E2E}/ran"
+with open(COMMAND, "w", encoding="utf-8") as fh:
+    fh.write(f'#!/bin/sh\nprintf "%s|%s|%s\\n" "$COLLINS_NOTIFY_KIND" "$COLLINS_NOTIFY_TITLE" '
+             f'"$COLLINS_NOTIFY_BODY" >> {RAN}\n')
+os.chmod(COMMAND, 0o755)
+
+
+def interruption(*entries: dict) -> dict:
+    """A crash, found just now, as state.json keeps one that is being worked through."""
+    now = time.time()
+    return {os.environ["COLLINS_APP_ID"]: {
+        "kind": "crash", "found": now, "down": now - 90, "last_up": now - 900,
+        "entries": list(entries), "told": False,
+    }}
+
+
+def ran() -> list[str]:
+    """The command's runs for what a crash did."""
+    if not os.path.exists(RAN):
+        return []
+    with open(RAN, encoding="utf-8") as fh:
+        return [line.rstrip("\n") for line in fh if line.startswith("interrupted|")]
+
+
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
-with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
+with open(STATE, "w", encoding="utf-8") as fh:
     json.dump(
-        {"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+        {"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none",
+                      "notify_command": COMMAND},
+         "interruptions": interruption({"session": ARCHIVED, "state": "skipped", "why": "agent"}),
          "notifications": [PAIRED, MISSED]}, fh,
     )
+os.environ["COLLINS_RESUME_SETTLE_S"] = "0.2"
 
 
 # The stub CLI: a transcript (so the session has an id and a row), the idle
@@ -233,6 +267,8 @@ notifysound.play = lambda value, **_kw: PLAYED.append(value) or notifysound.PLAY
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(REPO)
 service = e2e_service.start_service()
+e2e_service.wait_until(ran, timeout_s=20)
+TOLD_ALONE = ran()  # before any window was there
 app = App()
 serial = 0
 
@@ -295,9 +331,17 @@ def script():
     sent: list = []  # (key, the notification), recorded instead of sent
     app.send_notification = lambda key, note: sent.append((key, note))
     win.is_active = lambda: True  # the focus is the check's to declare
-    yield from until(lambda: announced, 5)
-    check("a phone paired before the launch is announced by it, and nothing else is",
-          announced == [PAIRED["id"]], announced)
+    left_out = "Not resumed automatically (1): long done"
+    check("with no window there, what became of an interrupted session goes to the notify command, once",
+          TOLD_ALONE == [f"interrupted|Collins|{left_out}"], TOLD_ALONE)
+    yield from until(lambda: len(announced) == 2, 5)
+    yield 300
+    crashed = [r for r in center.rows() if r.kind == notifycenter.KIND_INTERRUPTED]
+    check("...and is one unread row, of no session",
+          [(r.body, r.title, r.session_id, r.read) for r in crashed] == [(left_out, "Collins", "", False)],
+          crashed)
+    check("the launch announces it and a phone paired before, and nothing else",
+          sorted(announced) == sorted([PAIRED["id"], *(r.id for r in crashed)]), announced)
     tab = win.start_background_session(REPO)
     tab.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from until(lambda: tab.session_id and tab.takes_prompt())
@@ -594,6 +638,33 @@ def script():
     check("a reconnect tells of the one still unread no second time",
           center.get(ids[1]) is not None and not center.get(ids[1]).read and announced[before:] == [],
           (center.rows(), announced))
+
+    # -- a crash that took a session resumed a moment ago --
+    e2e_service.stop_service(service)
+    yield from until(lambda: app._connection.state != "connected", 10)
+    with open(STATE, encoding="utf-8") as fh:
+        state = json.load(fh)
+    state["interruptions"] = interruption(
+        {"session": MOVED, "state": "pending"}, {"session": LEFT, "state": "failed", "why": "refused"},
+        {"session": ARCHIVED, "state": "failed", "why": "refused"},  # archived since: in no row
+    )
+    state["auto_resumed"] = {MOVED: time.time() - 600}
+    with open(STATE, "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+    os.environ["COLLINS_RESUME_SETTLE_S"] = "4"  # the window is back before anything is told
+    before, ran_before = len(announced), len(ran())
+    service = e2e_service.start_service()
+    yield from until(lambda: app._connection.state == "connected", 20)
+    check("the window is there before anything is told", len(ran()) == ran_before and announced[before:] == [],
+          (ran(), announced[before:]))
+    yield from until(lambda: len(ran()) > ran_before and len(announced) == before + 2, 15)
+    yield 500
+    held = "Sessions stopped again soon after an automatic resume, and left stopped (1): long done"
+    check("with it there, the command runs for the session left stopped alone",
+          ran()[ran_before:] == [f"interrupted|Collins|{held}"], ran())
+    news = [center.get(row_id) for row_id in announced[before:]]
+    check("...and the window announces both of its rows", sorted(r.body for r in news if r) == sorted([held, left_out]),
+          news)
 
 
 SCRIPT = script()

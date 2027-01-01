@@ -35,6 +35,33 @@ def systemctl(monkeypatch):
     return calls
 
 
+@pytest.mark.parametrize("answer, enabled", [
+    ("echo enabled", True),
+    ("echo disabled; exit 1", False),
+    ("echo not-found; exit 4", False),
+    ("echo static", False),
+    ("echo masked; exit 1", False),
+    ("echo 'Failed to connect to bus' >&2; exit 1", None),
+    ("exit 0", None),
+    ("echo enabled; exec sleep 30", None),  # no answer in time
+])
+def test_whether_a_unit_is_enabled(monkeypatch, tmp_path, answer, enabled):
+    asked = tmp_path / "asked"
+    fake = tmp_path / "bin" / "systemctl"
+    fake.parent.mkdir()
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {asked}\n{answer}\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:/usr/bin:/bin")
+    monkeypatch.setattr(units, "ENABLED_TIMEOUT_S", 1)
+    assert units.is_enabled() is enabled
+    assert asked.read_text() == "--user is-enabled collins-service.service\n"
+
+
+def test_whether_a_unit_is_enabled_with_no_systemctl(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert units.is_enabled() is None
+
+
 def test_install_points_execstart_at_the_running_venv(monkeypatch, tmp_path, systemctl):
     bin_dir, links = _venv(tmp_path)
     # Run through pipx's symlink, nothing on the PATH: the unit names the

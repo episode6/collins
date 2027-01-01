@@ -82,7 +82,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from collins import apilink, claudemodels, i18n, mcptools, prefs, prefslayout  # noqa: E402
+from collins import apilink, claudemodels, i18n, mcptools, prefs, prefslayout, tokensettings  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.prefs import PreferencesDialog  # noqa: E402
 from collins.state import SERVICE_SETTINGS, AppState  # noqa: E402
@@ -389,6 +389,26 @@ def step_catalog() -> bool:
     e2e_service.settle()
     kept = AppState().get_setting("resume_interrupted_sessions")
     check("and Reopen writes it back", kept == "reopen", kept)
+    # When they come back, for a service that does not start with its machine.
+    # This one's app id has no unit, so what it says of itself is set here.
+    after = "After a crash or restart of the service's machine."
+    check("the row says when", state["resume"].get_subtitle() == after, state["resume"].get_subtitle())
+    said = {}
+    for word in ("boot", "login", "window"):
+        apilink.call({"t": "debug.sandbox", "target": "core", "name": "__setattr__", "args": ["autostart", word]})
+        rows = tokensettings.build_token_rows(AppState(), lambda: None)
+        row = next(row for row in rows if row.get_title() == "Resume interrupted sessions")
+        e2e_service.settle()
+        said[word] = row.get_subtitle()
+    check(
+        "and what brings the service itself back, when the machine does not",
+        said == {
+            "boot": after,
+            "login": f"{after} The service starts when you log in there.",
+            "window": f"{after} The service starts with the first window, so sessions come back then.",
+        },
+        said,
+    )
     return later(step_search, 200)
 
 

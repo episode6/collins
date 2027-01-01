@@ -4199,6 +4199,13 @@ def test_service_status_says_whether_gh_is_ready(server, monkeypatch):
     assert server.core.gh_status == ghsetup.LOGGED_OUT
 
 
+def test_service_status_says_when_the_service_starts_by_itself(server):
+    client = server.connect(lambda *a: None, lambda e: None, device="laptop")
+    assert "autostart" not in client.request({"t": "service.status"})  # not known, or not yet
+    server.core.autostart = "login"
+    assert client.request({"t": "service.status"})["autostart"] == "login"
+
+
 def test_service_status_says_the_services_home(server, tmp_path, monkeypatch):
     """PR-3.0 item 3: what a client abbreviates the service's paths with."""
     monkeypatch.setenv("HOME", str(tmp_path / "svc-home"))
@@ -6590,6 +6597,20 @@ def test_archived_sessions_that_run_are_told_of_once(away):
     away.core.notifications.center.clear()
     away.core.note_archived_running()
     assert _archived_rows(away) == []
+
+
+@pytest.mark.parametrize("always", [False, True])
+def test_interrupted_sessions_are_told_of_as_the_web_interface_tells(away, monkeypatch, always):
+    ran = []
+    monkeypatch.setattr(
+        away.core.notifications, "sink", lambda *args, **kwargs: ran.append((args, kwargs))
+    )
+    away.core._interrupted_notify("Not resumed ({n}): {names}", {"n": 1, "names": "a"}, always=always)
+    (row,) = away.core.notifications.center.rows()
+    assert (row.kind, row.session_id, row.title) == ("interrupted", "", "Collins")
+    assert row.body == "Not resumed (1): a"
+    assert (row.msgid, row.args, row.read) == ("Not resumed ({n}): {names}", {"n": 1, "names": "a"}, False)
+    assert ran == [(("interrupted", "", "Collins", "", "Not resumed (1): a"), {"always": always})]
 
 
 def test_with_none_the_look_is_made_and_nothing_is_said(away, app_state):

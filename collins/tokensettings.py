@@ -33,6 +33,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from . import (  # noqa: E402
+    apilink,
     claudemodels,
     crashresume,
     formatting,
@@ -40,7 +41,9 @@ from . import (  # noqa: E402
     modelcatalog,
     prefslayout,
     tokenrefresh,
+    weakly,
 )
+from .api import protocol  # noqa: E402
 from .i18n import N_, _  # noqa: E402
 from .state import AppState  # noqa: E402
 
@@ -406,13 +409,31 @@ def _keep_value_readable(row: Adw.ComboRow) -> None:
 # stored "continue" resumes and tells nobody anything yet, so it is shown as
 # "reopen", and stays stored until the row is changed.
 RESUME_CHOICES = ((crashresume.OFF, N_("Off")), (crashresume.REOPEN, N_("Reopen")))
+RESUME_SUBTITLE = N_("After a crash or restart of the service's machine.")
+# When that is, for a service that does not start with its machine: by
+# `service.status`'s `autostart`. Nothing is said where it does, or can't tell.
+RESUME_STARTS = {
+    protocol.AUTOSTART_LOGIN: N_("The service starts when you log in there."),
+    protocol.AUTOSTART_WINDOW: N_(
+        "The service starts with the first window, so sessions come back then."
+    ),
+}
+
+
+def _say_when_resumed(row: Adw.ComboRow, status: dict) -> None:
+    starts = RESUME_STARTS.get(status.get("autostart"))
+    row.set_subtitle(" ".join(filter(None, [_(RESUME_SUBTITLE), _(starts) if starts else ""])))
 
 
 def _resume_row(state: AppState, on_change: Callable[[], None]) -> Adw.ComboRow:
     row = Adw.ComboRow(
         title=_("Resume interrupted sessions"),
-        subtitle=_("After a crash or restart of the service's machine."),
+        subtitle=_(RESUME_SUBTITLE),
     )
+    link = apilink.current()
+    if link is not None:
+        # Asked rather than kept from the connect: the service looks as it starts.
+        link.send({"t": "service.status"}, weakly.fn(row, _say_when_resumed), lambda _refusal: None)
     row.set_model(Gtk.StringList.new([_(label) for _value, label in RESUME_CHOICES]))
     off = state.get_setting(crashresume.SETTING) == crashresume.OFF
     row.set_selected(0 if off else 1)

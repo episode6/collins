@@ -38,9 +38,11 @@ history and only a row read elsewhere meanwhile comes down. A row the
 service posted with no client (a `notify_user` from a detached session)
 arrives in that snapshot unread and is never announced on the desktop:
 the snapshot never delivers (the `notify_command` sink, below, is what
-runs for it). **The one exception is kind `web`** (mobile-web D44): `resynced()`
-tells `on_posted` of each unread web row the snapshot brought that this process
-has not told yet (`_told_web`, in memory). A launch's snapshot lands before its
+runs for it). **The one exception is the service's own words**
+(`notifycenter.SERVICE_WORDS`: kinds `web`, mobile-web D44, and `interrupted`):
+`resynced()`
+tells `on_posted` of each unread one the snapshot brought that this process
+has not told yet (`_told_own`, in memory). A launch's snapshot lands before its
 window exists, so `App._owed_posted` holds those until 1 s after the first
 `present`. Each client
 applies the delivery table below with its own
@@ -121,10 +123,12 @@ prompt first: a fresh spawn's progress hint is no turn until one was.
 `ServiceNotifications.sink(kind, session, title, project, body)` runs it
 when the setting is non-empty and `has_clients()` is false (the core
 passes `lambda: bool(self._subscribers)`; a bare instance uses its own
-subscribers). Three producers call it: `SessionTools._headless_notify_user`
+subscribers), or, with `always=True`, whoever is. Four producers call it: `SessionTools._headless_notify_user`
 (kind `message`, the agent's text as the body), `ServiceCore._web_notify`
 (kind `web`, at once; session, project and URL empty, the phone's own name in
-the body) and `ServiceCore._push_finished` when `_subscribers` is empty (kind
+the body), `ServiceCore._interrupted_notify` (kind `interrupted`, the same way;
+the one user of `always`, for the sessions the loop guard left stopped) and
+`ServiceCore._push_finished` when `_subscribers` is empty (kind
 `finished`, body `Finished a run`, the item's name and project). A message
 goes at once; a counted finish is **held** (`service/finishpush.py`,
 `FinishPush`, GLib-free, timers injected; `ServiceActivity.push`).
@@ -207,10 +211,12 @@ looked — a *synthetic* row `set_green` owns, tracking the sidebar's unread
 flag one-for-one), `update` (a newer Collins; no session), `web` (the web
 interface paired a phone or paused pairing; no session, posted by the service
 alone, delivered as a message is; its title is a msgid too, which the mirror
-translates). A *message* with no session is a tab's with no
-id yet and `RemoteNotifications._is_news` never announces it, which is why the
-web interface has a kind. Its desktop notification is sent under the row's id and
-withdrawn when the row is read (`App._unread_web`). Focus states from
+translates), `interrupted` (what became of the sessions a crash or a reboot took,
+posted by the resumer once it is through, a row for each outcome and none for a
+session the person dealt with: `running`, archived or gone by then; treated as `web` at every site, through `SERVICE_WORDS`). A *message* with no session is a tab's with no
+id yet and `RemoteNotifications._is_news` never announces it, which is why these
+have kinds. Their desktop notifications are sent under the row's id and
+withdrawn when the row is read (`App._unread_words`). Focus states from
 `focus_state(any_window_active, tab_window_active, tab_selected)`:
 `selected`, `elsewhere` (in Collins, another tab), `unfocused` (no Collins
 window active — hidden windows are never active).

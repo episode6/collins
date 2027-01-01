@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from collins import state as state_mod
 from collins.api import server as api_server
 from collins.service import main as service_main
 from collins.service import reach
@@ -428,6 +429,14 @@ def test_listen_respects_a_live_socket(runtime):
 
 
 @pytest.fixture(autouse=True)
+def state_file(monkeypatch, tmp_path):
+    """The state.json `--check` reads the setting of, never the person's own."""
+    path = tmp_path / "config" / "state.json"
+    monkeypatch.setattr(state_mod, "_STATE_FILE", path)
+    return path
+
+
+@pytest.fixture(autouse=True)
 def machine_asked(monkeypatch):
     """`--check`'s question to this machine about client reach, answered
     here: asked for real it starts pasta."""
@@ -501,6 +510,102 @@ def test_check_says_why_lingering_is_unknown(runtime, monkeypatch):
     no_loginctl = lambda name, path=None: None if name == "loginctl" else f"/usr/bin/{name}"  # noqa: E731
     assert _lingering_line(monkeypatch, None, no_loginctl)[1] == "lingering:    unknown (no loginctl)"
     assert _lingering_line(monkeypatch, None)[1] == "lingering:    unknown (loginctl did not say)"
+
+
+@pytest.fixture
+def autostarts(monkeypatch):
+    """The machine's two answers, and what `autostart` and `--check` make of
+    them for the default app id."""
+
+    def asked(enabled, linger, missing=(), app_id=service_main.APP_ID):
+        monkeypatch.setattr(service_main.units, "is_enabled", lambda: enabled)
+        monkeypatch.setattr(service_main, "lingering", lambda: linger)
+        monkeypatch.setattr(service_main, "linger_user", lambda: "alice")
+        monkeypatch.setattr(
+            service_main.shutil, "which",
+            lambda name, path=None: None if name in missing else f"/usr/bin/{name}",
+        )
+        return service_main.autostart(app_id)[0], service_main.autostart_line(app_id)
+
+    return asked
+
+
+def test_when_the_service_starts_by_itself(autostarts):
+    enable = "systemctl --user enable collins-service.service"
+    no = f"no (enable it: {enable}; without a login at boot also: loginctl enable-linger alice)"
+    assert autostarts(True, True) == ("boot", "yes")
+    assert autostarts(True, False) == ("login", "at login (the unit is enabled; lingering is off)")
+    assert autostarts(False, True) == autostarts(False, False) == autostarts(False, None) == ("window", no)
+
+
+def test_why_it_cannot_be_told_when_the_service_starts(autostarts):
+    assert autostarts(None, True) == ("", "unknown (systemctl did not say)")
+    assert autostarts(None, True, missing=["systemctl"]) == ("", "unknown (no systemctl)")
+    assert autostarts(True, None) == ("", "unknown (loginctl did not say)")
+    assert autostarts(True, None, missing=["loginctl"]) == ("", "unknown (no loginctl)")
+    word, line = autostarts(True, True, app_id="com.example.Check")
+    assert word == "" and line == "unknown (the units are for com.episode6.Collins)"
+
+
+def _check_lines(monkeypatch) -> list[str]:
+    monkeypatch.setattr(service_main, "capture_login_shell", lambda: service_main.LoginCapture())
+    monkeypatch.setattr(service_main.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    out = io.StringIO()
+    assert service_main.check("com.example.Check", out=out) == 0
+    return out.getvalue().splitlines()
+
+
+def test_check_says_whether_it_starts_at_boot_and_what_it_resumes(runtime, monkeypatch, state_file):
+    monkeypatch.setattr(service_main, "lingering", lambda: True)
+    monkeypatch.setattr(service_main, "autostart_line", lambda app_id: f"what {app_id} does")
+    lines = _check_lines(monkeypatch)
+    assert lines[1:4] == [
+        "lingering:    on", "start at boot: what com.example.Check does", "resume:       reopen",
+    ]
+    assert not state_file.parent.exists()  # read, and nothing made
+
+
+@pytest.mark.parametrize("stored, said", [
+    ('{"settings": {"resume_interrupted_sessions": "off"}}', "off"),
+    ('{"settings": {"resume_interrupted_sessions": "continue"}}', "continue"),
+    ('{"settings": {"resume_interrupted_sessions": ["off"]}}', "reopen"),
+    ('{"settings": {}}', "reopen"),
+    ('{"settings": 4}', "reopen"),
+    ("[]", "reopen"),
+    ("{", "reopen"),
+])
+def test_check_reads_the_setting_and_leaves_the_file_alone(runtime, monkeypatch, state_file, stored, said):
+    state_file.parent.mkdir()
+    state_file.write_text(stored)
+    assert f"resume:       {said}" in _check_lines(monkeypatch)
+    assert state_file.read_text() == stored and list(state_file.parent.iterdir()) == [state_file]
+
+
+@pytest.mark.parametrize("answer, status", [
+    (lambda app_id: ("login", ""), "login"),
+    (lambda app_id: ("", "no systemctl"), None),
+    (lambda app_id: 1 / 0, None),
+])
+def test_the_service_asks_once_off_the_main_loop(monkeypatch, answer, status):
+    from gi.repository import GLib
+
+    asked = []
+
+    def ask(app_id):
+        asked.append((app_id, threading.current_thread() is threading.main_thread()))
+        return answer(app_id)
+
+    monkeypatch.setattr(service_main, "autostart", ask)
+    service = service_main.Service.__new__(service_main.Service)
+    service.app_id, service.core = "com.example.Ask", SimpleNamespace(autostart=None)
+    service._ask_autostart()
+    for thread in [t for t in threading.enumerate() if t.name == "autostart"]:
+        thread.join(5)
+    assert service.core.autostart is None  # not from the thread
+    context = GLib.MainContext.default()
+    while context.pending():
+        context.iteration(False)
+    assert service.core.autostart == status and asked == [("com.example.Ask", False)]
 
 
 def test_the_linger_user_is_the_uid_s_name_or_the_shell_variable(monkeypatch):
