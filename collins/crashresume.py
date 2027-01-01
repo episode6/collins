@@ -6,14 +6,16 @@ killed, the next service finds rows in the pty table that the keeper has no
 pty for. This module says from those rows, and from what the last service
 wrote of its own run, whether that was an interruption, of which kind, and
 which sessions it took (``~/specs/collins/resume-after-crash.md``). Pure: no
-GTK, no GLib, nothing of Collins imported; `ServiceCore.adopt_ptys` feeds it
-and `AppState` keeps what it makes.
+GTK, no GLib, nothing of Collins imported; `ServiceCore.adopt_ptys` feeds it,
+`AppState` keeps what it makes and `service/resumer.py` works through the plan,
+in the order `transcript_facts` gives it.
 
 Three keys of ``state.json``, all the service's alone:
 
 - ``service_runs``: ``{<app id>: run}``, the last service run of each app id:
   ``boot`` (the machine's boot id), ``started``, ``stopped`` (0 until its stop
-  sequence begins) and ``keeper`` (``[pid, start ticks]``, None with none).
+  sequence begins), ``keeper`` (``[pid, start ticks]``, None with none) and
+  ``ended``, the sessions its own stop ended because no keeper held them.
 - ``interruptions``: ``{<app id>: plan}`` (`new_plan`), written before the
   dead rows go, so that a service that dies in between loses nothing.
 - ``auto_resumed``: ``{<session id>: when}``, the loop guard's stamps.
@@ -50,11 +52,14 @@ feature inert, never wrong.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
 
@@ -73,13 +78,22 @@ KEEPER_STARTED_STALE = "started-stale"  # started here; the last one left its pi
 KEEPER_STARTED_CLEAN = "started-clean"  # started here; the last one ended in order, or never was
 KEEPER_NONE = "none"  # none is attached
 
+# The setting, and what a start does with the sessions an interruption took:
+# nothing, resume them, or resume them and tell those that were working to go on
+# (`continue`, which resumes alone until the messages are built).
+SETTING = "resume_interrupted_sessions"
+OFF = "off"
+REOPEN = "reopen"
+CONTINUE = "continue"
+MODES = (OFF, REOPEN, CONTINUE)
+
 # A session resumed by itself less than this ago is left stopped when it goes
 # down again: it may be what takes the machine down.
 LOOP_WINDOW_S = 3 * 3600
 # How many sessions a plan holds, and how many stamps the loop guard keeps.
 PLAN_MAX = 64
 AUTO_RESUMED_MAX = 256
-# How old a plan left unfinished may be for its messages to be sent.
+# How old a plan left unfinished may be for anything of it to be started or sent.
 PLAN_STALE_S = 3600
 
 # A plan's entries: their states, and why one is in the two that say so.
@@ -91,8 +105,9 @@ SKIPPED = "skipped"
 FAILED = "failed"
 STATES = (PENDING, RESUMED, RUNNING, HELD, SKIPPED, FAILED)
 WHYS: Mapping[str, tuple[str, ...]] = {
-    SKIPPED: ("off", "archived", "gone", "agent", "cap"),
-    FAILED: ("refused", "no-cli", "no-box", "exited"),
+    SKIPPED: ("off", "archived", "gone", "agent", "cap", "stale"),
+    # "unsaved": its loop guard stamp could not be written, so it was not started.
+    FAILED: ("refused", "no-cli", "no-box", "exited", "unsaved"),
 }
 # An entry's message, once it is owed one, and why one was not sent.
 MESSAGES = ("due", "sent", "unsent")
@@ -167,6 +182,14 @@ def _is_whole(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _uuids(value: object) -> list[str]:
+    """The ids of a list, each once and `PLAN_MAX` at most; none of anything
+    else."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(item for item in value if _is_uuid(item)))[:PLAN_MAX]
+
+
 def _capped(entries: list[dict]) -> list[dict]:
     if len(entries) > PLAN_MAX:
         over = len(entries) - PLAN_MAX
@@ -181,10 +204,10 @@ def candidates(
 ) -> list[dict]:
     """The plan's entries, one per session: those of *lost_rows* (pty id ->
     the pty table's row) whose CLI ran, in pty id order, then those of
-    *resume_ids* (what a stop with no keeper ended by itself). *size_of* is
-    asked for the length in bytes of a session's transcript, by its id and the
-    folder it ran in ("" when that is not known), None for no file: whatever
-    is written past it came after the interruption."""
+    *resume_ids* (the run's ``ended``). *size_of* is asked for the length in
+    bytes of a session's transcript, by its id and the folder it ran in ("" when
+    that is not known), None for no file: whatever is written past it came after
+    the interruption."""
     entries: list[dict] = []
     known: set[str] = set()
 
@@ -326,6 +349,7 @@ def clean_service_run(raw: object) -> dict | None:
         "started": raw["started"],
         "stopped": raw["stopped"],
         "keeper": list(keeper) if keeper is not None else None,
+        "ended": _uuids(raw.get("ended")),
     }
 
 
@@ -340,3 +364,109 @@ def clean_auto_resumed(raw: object, now: float | None = None) -> dict[str, float
         stamps = {k: v for k, v in stamps.items() if abs(now - v) < LOOP_WINDOW_S}
     newest = set(sorted(stamps, key=stamps.__getitem__, reverse=True)[:AUTO_RESUMED_MAX])
     return {k: v for k, v in stamps.items() if k in newest}
+
+
+# ---- the transcript, as the interruption left it --------------------------------------
+
+# A line longer than this is passed over, so that a reading takes constant memory.
+_LINE_MAX = 16 * 1024 * 1024
+# What the CLI writes for the person who interrupts a turn, which ends it with no
+# `turn_duration`; and the "model" of what it writes in the agent's place.
+_INTERRUPTED = "[Request interrupted by user"
+_SYNTHETIC = "<synthetic>"
+_TURN_ORIGINS = ("human", "task_notification")
+
+
+@dataclass(frozen=True)
+class TranscriptFacts:
+    """What a transcript said when its session went down."""
+
+    working: bool  # a turn was open: started by somebody, or written in by the agent
+    waiting: int = 0  # background work it was waiting on (not read yet)
+    last_at: float | None = None  # when its last record was written
+
+
+def transcript_facts(path: str | os.PathLike | None, size: int | None) -> TranscriptFacts | None:
+    """What the first *size* bytes of the transcript at *path* say of the
+    session (`TranscriptFacts`): the length it had at the start that found the
+    interruption, so that nothing the resumed CLI or a person writes counts.
+    None with no *size*, for a file that can't be read, and for one that is
+    shorter now. Every way this can be wrong is toward "not working"."""
+    if path is None or size is None:
+        return None
+    working = False
+    last_at = None
+    try:
+        with open(path, "rb") as fh:
+            if os.fstat(fh.fileno()).st_size < size:
+                return None
+            for record in _records(fh, size):
+                if record.get("isSidechain"):
+                    continue
+                working = _working_after(record, working)
+                stamp = _epoch(record.get("timestamp"))
+                last_at = last_at if stamp is None else stamp
+    except OSError:
+        return None
+    return TranscriptFacts(working=working, last_at=last_at)
+
+
+def _records(fh, size: int) -> Iterable[dict]:
+    """The JSON objects on the lines of the first *size* bytes of *fh*; what is
+    none is passed over, the last line cut short by a crash among it."""
+    left = size
+    whole = True  # the line is read from its start
+    while left > 0:
+        piece = fh.readline(min(left, _LINE_MAX))
+        if not piece:
+            return
+        left -= len(piece)
+        ends = piece.endswith(b"\n") or left <= 0
+        if whole and ends:
+            try:
+                record = json.loads(piece)
+            except (ValueError, RecursionError):
+                record = None
+            if isinstance(record, dict):
+                yield record
+        whole = ends
+
+
+def _working_after(record: Mapping, working: bool) -> bool:
+    """Whether the session is at work after *record*, when it was *working*
+    before it. A note the CLI writes by itself starts nothing."""
+    kind = record.get("type")
+    message = record.get("message")
+    message = message if isinstance(message, dict) else {}
+    if kind == "system":
+        return False if record.get("subtype") == "turn_duration" else working
+    if kind == "assistant":
+        return message.get("model") != _SYNTHETIC
+    if kind != "user" or record.get("isMeta"):
+        return working
+    content = message.get("content")
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        blocks = [block for block in content if isinstance(block, dict)]
+        if any(block.get("type") == "tool_result" for block in blocks):
+            return working
+        text = " ".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
+    else:
+        return working
+    if text.startswith(_INTERRUPTED):
+        return False
+    if record.get("isCompactSummary"):
+        return working
+    return True if record.get("turnOrigin") in _TURN_ORIGINS else working
+
+
+def _epoch(value: object) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        # A trailing "Z" is not read before Python 3.11.
+        when = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None

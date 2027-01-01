@@ -369,8 +369,8 @@ def step_opened() -> bool:
     check("no path entry in the found state", rows(dialog, Adw.EntryRow) == [])
     combos = {r.get_title(): r for r in rows(dialog, Adw.ComboRow)}
     check(
-        "the two model pickers are there",
-        set(combos) == {"Session title model", "Icon generation model"},
+        "the two model pickers are there, and what is resumed after a crash",
+        set(combos) == {"Session title model", "Icon generation model", "Resume interrupted sessions"},
         set(combos),
     )
     switches = [r.get_title() for r in rows(dialog, Adw.SwitchRow)]

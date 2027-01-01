@@ -1,9 +1,13 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 """`collins.crashresume`: which interruption a start finds, the sessions it
 took, the plan of them and the loop guard (~/specs/collins/
-resume-after-crash.md §3.4 to §3.6)."""
+resume-after-crash.md §3.4 to §3.6), and what a transcript says its session was
+doing (§3.8)."""
 
 import itertools
+import json
+from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -267,7 +271,7 @@ def test_what_an_entry_should_not_carry_is_left_out():
 
 def test_a_service_run_is_read_whole_or_not_at_all():
     for good in (run(), run(stopped=NOW), run(keeper=None), run(boot="")):
-        assert crashresume.clean_service_run({**good, "more": 1}) == good
+        assert crashresume.clean_service_run({**good, "more": 1}) == {**good, "ended": []}
     for junk in (
         None, [], {}, {**run(), "boot": None}, {**run(), "boot": "x" * 65}, {**run(), "boot": "a\nb"},
         {**run(), "started": "1"}, {**run(), "stopped": -1}, {**run(), "stopped": None},
@@ -275,6 +279,15 @@ def test_a_service_run_is_read_whole_or_not_at_all():
         {**run(), "keeper": [42, True]},
     ):
         assert crashresume.clean_service_run(junk) is None, junk
+
+
+def test_the_sessions_a_run_ended_are_ids_and_so_many():
+    many = [sid(n) for n in range(crashresume.PLAN_MAX + 5)]
+    for raw, kept in (
+        ([sid(1), "x", 3, None, sid(2), sid(1)], [sid(1), sid(2)]), (many, many[: crashresume.PLAN_MAX]),
+        (None, []), ({sid(1): 1}, []), (sid(1), []),
+    ):
+        assert crashresume.clean_service_run({**run(), "ended": raw})["ended"] == kept
 
 
 def test_the_stamps_are_bounded_and_forgotten_after_the_window():
@@ -286,3 +299,102 @@ def test_the_stamps_are_bounded_and_forgotten_after_the_window():
     window = crashresume.LOOP_WINDOW_S
     stamps = {sid(1): NOW - window, sid(2): NOW - window + 1}
     assert crashresume.clean_auto_resumed(stamps, NOW) == {sid(2): NOW - window + 1}
+
+
+# -- what the transcript says of the session -----------------------------------------------
+
+FIXTURES = Path(__file__).parent / "fixtures" / "crashresume"
+# Written by hand in the CLI's measured shapes, a case each; every record is one
+# second after the one before, from 10:00:01.25.
+WORKING = {
+    # §3.8's table, by row
+    "turn-ended": False,
+    "interrupted": False,
+    "prompt": True,
+    "task-notification": True,
+    "tool-result": False,  # a line that is no turn's leaves it as it was
+    "tool-answered": True,
+    "tool-running": True,
+    "meta-line": False,
+    "peer-answered": True,  # the agent wrote, whatever had it do so
+    "synthetic": False,
+    "other-records": False,
+    # what an idle session has after its last turn, and a turn that goes on
+    "lost-task-note": False,
+    "subagent-end-note": False,
+    "manual-compaction": False,
+    "automatic-compaction": True,
+    "subagent-lines": False,
+    "torn-last-line": True,
+}
+
+
+def facts_of(name: str, more: int = 0):
+    path = FIXTURES / f"{name}.jsonl"
+    return crashresume.transcript_facts(path, path.stat().st_size + more)
+
+
+def test_every_transcript_there_is_asked_about():
+    assert {path.stem for path in FIXTURES.iterdir()} == set(WORKING)
+
+
+@pytest.mark.parametrize("name", WORKING)
+def test_whether_a_session_was_at_work(name):
+    facts = facts_of(name)
+    assert facts.working is WORKING[name] and facts.waiting == 0
+
+
+def test_when_a_session_last_wrote():
+    at = datetime(2027, 1, 2, 10, 0, 0, 250_000, tzinfo=timezone.utc).timestamp()
+    assert facts_of("turn-ended").last_at == at + 3
+    assert facts_of("torn-last-line").last_at == at + 2  # the torn one says nothing
+    assert facts_of("other-records").last_at == at + 6  # the last one has no time
+    assert facts_of("subagent-lines").last_at == at + 3  # a subagent's are not the session's
+
+
+def test_nothing_past_the_length_it_had_counts(tmp_path):
+    """The resumed CLI and whoever types in it write to the same file."""
+    lines = (FIXTURES / "turn-ended.jsonl").read_bytes().splitlines(keepends=True)
+    cut = len(lines[0] + lines[1])
+    path = FIXTURES / "turn-ended.jsonl"
+    before = crashresume.transcript_facts(path, cut)
+    assert before.working and before.last_at == facts_of("turn-ended").last_at - 1
+    # Cut inside the record that would have ended the turn; and right before its
+    # newline, where it is whole.
+    assert crashresume.transcript_facts(path, cut + 40) == before
+    assert crashresume.transcript_facts(path, cut + len(lines[2]) - 1) == facts_of("turn-ended")
+    assert crashresume.transcript_facts(path, 0) == crashresume.TranscriptFacts(working=False)
+
+
+def test_a_transcript_that_cannot_be_judged(tmp_path):
+    assert facts_of("tool-running", more=1) is None  # shorter than it was: another file
+    path = FIXTURES / "tool-running.jsonl"
+    assert crashresume.transcript_facts(path, None) is None
+    assert crashresume.transcript_facts(None, 10) is None
+    assert crashresume.transcript_facts(tmp_path / "none.jsonl", 10) is None
+    assert crashresume.transcript_facts(tmp_path, 0) is None
+
+
+def test_foreign_lines_are_passed_over(tmp_path, monkeypatch):
+    """Rule 5: any line may be anything, and one of any length."""
+    monkeypatch.setattr(crashresume, "_LINE_MAX", 256)
+    working = {"type": "assistant", "message": {"model": "m"}, "timestamp": "2027-01-02T10:00:00Z"}
+    long = {"type": "system", "subtype": "turn_duration", "padding": "x" * 700}
+    path = tmp_path / "t.jsonl"
+    junk = [
+        long, [1], "text", None, {"type": "user"}, {"type": "user", "message": {"content": 5}},
+        {"type": "user", "message": {"content": ["x", {"text": 3}]}, "turnOrigin": ["human"]},
+        {"type": ["system"], "subtype": "turn_duration"}, {"message": "x", "timestamp": "yesterday"},
+        {"timestamp": 5}, {"timestamp": "9999-99-99T00:00:00Z"},
+    ]
+    body = b"\n".join(json.dumps(line).encode() for line in [working, *junk])
+    path.write_bytes(body + b"\n\n" + b"[" * 200 + b"\n\xff\xfe\n" + b'{"type":')
+    facts = crashresume.transcript_facts(path, path.stat().st_size)
+    assert facts.working and facts.last_at == 1798884000.0
+
+
+def test_a_summary_opens_nothing_even_when_it_says_a_person_wrote_it(tmp_path):
+    line = {"type": "user", "message": {"content": "Go on"}, "turnOrigin": "human", "isCompactSummary": True}
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps(line))
+    assert not crashresume.transcript_facts(path, path.stat().st_size).working

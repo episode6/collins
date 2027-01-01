@@ -3,7 +3,7 @@
 
 The settings that spend the user's Claude quota sit together in a Token use
 group directly under General: the two model pickers, the login-renew
-switch, and the Model list row (which says it is free). The Built-in MCP
+switch, what becomes of interrupted sessions, and the Model list row (which says it is free). The Built-in MCP
 tools group follows it, up from the bottom of the page. The rows are built
 by tokensettings and only wrapped for search by prefs, so this checks that
 the page really is laid out that way, that the search bar still finds every
@@ -260,9 +260,15 @@ def step_layout() -> bool:
     check("Built-in MCP tools follows it", headings[3:4] == ["Built-in MCP tools"], headings)
     token = service.groups[2]
     check(
-        "the Token use group holds its four rows in order",
+        "the Token use group holds its rows in order",
         titles(token)
-        == ["Session title model", "Icon generation model", "Auto-renew the Claude login", "Model list"],
+        == [
+            "Session title model",
+            "Icon generation model",
+            "Auto-renew the Claude login",
+            "Resume interrupted sessions",
+            "Model list",
+        ],
         titles(token),
     )
     check(
@@ -292,9 +298,16 @@ def step_layout() -> bool:
         len(mcp.rows),
     )
     renew = token.rows[2]
-    status = token.rows[3]
-    state.update(renew=renew, status=status, pickers=token.rows[:2])
+    resume = token.rows[3]
+    status = token.rows[4]
+    state.update(renew=renew, resume=resume, status=status, pickers=token.rows[:2])
     check("the renew switch opens on (the default)", isinstance(renew, Adw.SwitchRow) and renew.get_active())
+    values = [resume.get_model().get_string(i) for i in range(resume.get_model().get_n_items())]
+    check(
+        "interrupted sessions are reopened or not, and reopened by default",
+        values == ["Off", "Reopen"] and resume.get_selected() == 1,
+        (values, resume.get_selected()),
+    )
     check(
         "the Model list row says it is free",
         (status.get_subtitle() or "").endswith("free, no tokens"),
@@ -368,6 +381,14 @@ def step_catalog() -> bool:
     state["renew"].set_active(True)
     e2e_service.settle()
     check("switching it back writes the setting", AppState().get_setting("auto_renew_login") is True)
+    state["resume"].set_selected(0)
+    e2e_service.settle()
+    kept = AppState().get_setting("resume_interrupted_sessions")
+    check("choosing Off for interrupted sessions writes the setting", kept == "off", kept)
+    state["resume"].set_selected(1)
+    e2e_service.settle()
+    kept = AppState().get_setting("resume_interrupted_sessions")
+    check("and Reopen writes it back", kept == "reopen", kept)
     return later(step_search, 200)
 
 
@@ -402,9 +423,16 @@ def step_search() -> bool:
         ("oauth", ["Auto-renew the Claude login"]),
         ("auto-generate", ["Session title model"]),
         ("models api", ["Model list"]),
+        ("reboot", ["Resume interrupted sessions"]),
         (
             "quota",
-            ["Session title model", "Icon generation model", "Auto-renew the Claude login", "Model list"],
+            [
+                "Session title model",
+                "Icon generation model",
+                "Auto-renew the Claude login",
+                "Resume interrupted sessions",
+                "Model list",
+            ],
         ),
         # Not read_terminal: the group's description names it, and a group
         # whose own text matches keeps every row, by design.

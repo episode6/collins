@@ -230,6 +230,40 @@ keeper and hands it the terminals, and such a session's end is reported
 with no status. The `/bg` daemon and its agents hold no pty of the
 service's and run on through any of it.
 
+### After a crash or a reboot
+
+When the machine goes down, or the keeper and the sessions are killed, nothing
+is left to adopt. The service that starts next finds which sessions' agents
+were running and resumes them itself, with no window needed. It writes down which
+those are before anything else, waits until it has read the session list, and
+then runs `claude --resume` for one session after the other, 20 at most: the
+next starts once the last one's agent is up. It types nothing into them.
+
+- **Which.** Those whose agent ran when the machine went down, or that a service
+  with no keeper ended as it was shut down. Not one you had closed, archived
+  (itself or its project) or trashed, nor a `/bg` agent, which is the CLI's own.
+- **How.** As resuming it from the sidebar does: its sandbox, its worktree and its
+  variables are there again, a permission mode it was started with is not. If a
+  window opens the session first, that one is left alone, also while its agent is
+  still starting.
+- **Once in three hours.** A session that was resumed this way and goes down
+  again within three hours is left stopped: it may be what takes the machine
+  down. Open it by hand.
+- **Not a list that has gone stale.** A service that stops before it is through
+  leaves the rest to the next one, which starts nothing of a list over an hour old.
+  (That is the list's age: however long the machine itself was down, its sessions
+  come back.)
+- **Not after an ordinary stop.** A restart of the service, *Stop Sessions and
+  Quit*, or stopping both units on a machine that stays up brings nothing back.
+
+**Resume interrupted sessions** (Preferences → *Token use*) is *Reopen*, the
+default, or *Off*, which leaves them all stopped. The service's log says what
+became of each (`journalctl --user -u collins-service.service`).
+
+The service has to run for any of it. By default it starts with the first
+window. To have it start with the machine, enable its unit and lingering:
+`systemctl --user enable collins-service.service` and `loginctl enable-linger`.
+
 **The protocol mismatch dialog.** A service and a window speak the same
 protocol or one apart; outside that the window refuses to connect and names
 both versions. If the service is the older it offers *Restart Service* (the
@@ -275,7 +309,7 @@ service stopped with no keeper ends every foreground session the way
 *Stop Sessions and Quit* does: each agent is asked to exit (the CLI's own
 exit keystrokes, a worktree dialog answered, a bounded wait, then the
 process ended for good), the session ids of those that were running are
-recorded (`resume_on_start` in `state.json`, until the next start), and the
+recorded (`resume_on_start` in `state.json`), and the
 service exits 0, so the unit does not restart it by itself; the next window
 starts it again and finds the sessions resumable.
 *Restart service* runs the same stop sequence (`service.restart`) and

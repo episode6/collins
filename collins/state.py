@@ -142,6 +142,12 @@ DEFAULT_SETTINGS = {
     # Off, the usage panel just says the login expired and leaves running
     # `claude` to the user. The third of the Token use rows in Preferences.
     "auto_renew_login": True,
+    # What the service does at start with the sessions whose CLI ran when the
+    # machine went down or their processes were killed (crashresume,
+    # service/resumer): nothing, resume them, or resume them and tell the ones
+    # that were working to go on. `continue` types a prompt with nobody
+    # watching: it is disclosed in Preferences, Token use.
+    "resume_interrupted_sessions": crashresume.REOPEN,
     # Retitle a session to its newest pull request's title as PRs are
     # detected (see SessionStore.apply_pr_title). Fills the generated-name
     # slot, so a manual rename always wins.
@@ -559,6 +565,7 @@ SERVICE_SETTINGS: frozenset[str] = frozenset({
     "title_model",
     "icon_model",
     "auto_renew_login",
+    "resume_interrupted_sessions",
     "worktree_new_sessions",
     "clone_directory",
     "sandbox_new_sessions",
@@ -667,7 +674,10 @@ DEVICE_SETTINGS: frozenset[str] = frozenset({
 
 # The service settings that take one of a few words: anything else is refused
 # from a client (`state.set`) and read as the default from the file.
-SETTING_CHOICES: dict[str, tuple[str, ...]] = {"archive_running_session": ("ask", "exit")}
+SETTING_CHOICES: dict[str, tuple[str, ...]] = {
+    "archive_running_session": ("ask", "exit"),
+    "resume_interrupted_sessions": crashresume.MODES,
+}
 # The service settings that are lists of variables (sessionenv): one with a
 # line that is none is refused whole from a client, and loses that line when it
 # is read from the file.
@@ -1049,8 +1059,9 @@ SHARED_KEYS: dict[str, SharedKey] = {
         SharedKey("session_forwards", MAP, _map_of(_is_str)),
         SharedKey("pending_detaches", MAP, _map_of(lambda v: isinstance(v, dict))),
         # The sessions a stopping service ended (§3.10 item 1, PR-1.12b):
-        # written by the service alone as it stops, read and emptied by the
-        # next one's start.
+        # written by the service alone as it stops. One list for every app id,
+        # and no start reads it: what an interruption takes is by app id, in
+        # `service_runs` (`ended`).
         SharedKey("resume_on_start", LIST, _clean_set, writable=False),
         SharedKey("ptys", MAP, _clean_ptys, writable=False),
         SharedKey("pty_next_id", MAP, _clean_next_id, writable=False),
@@ -1260,9 +1271,8 @@ class AppState:
         # evidence needed to finish the pairing after a restart (see
         # service.bgagents.BackgroundAgents.replay).
         self.pending_detaches: dict[str, dict] = {}
-        # The session ids the service ended on its last stop, those whose CLI
-        # ran, for the next start to judge (ServiceCore._note_interruption)
-        # and empty (split-service spec §3.10, PR-1.12b).
+        # The session ids a service ended on its last stop, those whose CLI
+        # ran (split-service spec §3.10, PR-1.12b).
         self.resume_on_start: list[str] = []
         # Whether the service has looked, once, for sessions that were archived
         # while they ran by a version that left them running, and told of them
@@ -2272,8 +2282,8 @@ class AppState:
     # -- what a stopping service leaves behind (§3.10, PR-1.12b)
 
     def set_resume_on_start(self, session_ids: list[str]) -> None:
-        """The sessions the service ended on its way out; none once the next
-        start has read them. Written and read by the service alone."""
+        """The sessions the service ended on its way out, none when a keeper
+        holds them all. Written by the service alone."""
         ids = [s for s in dict.fromkeys(session_ids) if isinstance(s, str) and s]
         if ids == self.resume_on_start:
             return
@@ -2393,7 +2403,8 @@ class AppState:
         clean_service_run` has them all), the others as they were."""
         app_id = str(app_id)
         old = self.service_runs.get(app_id)
-        run = {"boot": "", "started": 0, "stopped": 0, "keeper": None, **(old or {}), **fields}
+        blank = {"boot": "", "started": 0, "stopped": 0, "keeper": None, "ended": []}
+        run = {**blank, **(old or {}), **fields}
         if run == old:
             return
         self.service_runs = {**self.service_runs, app_id: run}

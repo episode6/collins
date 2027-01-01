@@ -103,7 +103,7 @@ GROUP_SETTINGS: dict[str, tuple[str, ...]] = {
     "general": ("language", "color_scheme", "status_icon", "show_folder_path",
                 "project_icon_size", "panel_tab_drag_handles", "clone_directory",
                 "check_for_updates", "show_usage_panel"),
-    "token_use": ("title_model", "icon_model", "auto_renew_login"),
+    "token_use": ("title_model", "icon_model", "auto_renew_login", "resume_interrupted_sessions"),
     "mcp_tools": (*mcptools.default_tool_settings(), "redirect_browser_opens"),
     "sessions": ("archive_running_session", "quit_with_running_sessions", "restore_last_session",
                  "archive_worktree", "archive_on_claude_ai", "auto_delete_archived_after",
@@ -152,6 +152,7 @@ TOKEN_USE_ROWS: tuple[str, ...] = (
     "title_model",
     "icon_model",
     "auto_renew_login",
+    "resume_interrupted_sessions",
     "model_list",
 )
 

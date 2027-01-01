@@ -200,6 +200,7 @@ from . import (
     ptyserver,
     reach,
     reachserver,
+    resumer,
     storefeed,
     termstream,
     tokenuse,
@@ -603,6 +604,7 @@ class ServiceCore:
         self._boot = ""
         self._keeper_word = crashresume.KEEPER_NONE
         self._run_recorded = False
+        self._resumer: resumer.Resumer | None = None  # while there is a plan (start_resume)
 
     # -- the keeper and the adoption (PR-3.6, §3.10 item 2)
 
@@ -626,9 +628,9 @@ class ServiceCore:
         `start_resume` takes up."""
         if self.state is None:
             return
-        resume_ids = self.state.get_resume_on_start()
         prev = self.state.get_service_run(self.app_id)
-        kind = crashresume.classify(prev, self._boot, self._keeper_word) if lost or resume_ids else None
+        ended = prev["ended"] if prev is not None else []
+        kind = crashresume.classify(prev, self._boot, self._keeper_word) if lost or ended else None
         if kind is None:
             return
         provider = providers.get_provider("claude")
@@ -642,8 +644,7 @@ class ServiceCore:
 
         # What a stop with no keeper ended by itself counts for a reboot
         # alone: within one boot somebody asked for that stop.
-        ended = resume_ids if kind == crashresume.REBOOT else []
-        entries = crashresume.candidates(lost, ended, size_of)
+        entries = crashresume.candidates(lost, ended if kind == crashresume.REBOOT else [], size_of)
         if not entries:
             return
         left = self.state.get_interruption(self.app_id)
@@ -655,9 +656,9 @@ class ServiceCore:
 
     def _note_run(self) -> None:
         """This run on record as the last one, once the last one was judged.
-        What that one's stop ended (`resume_on_start`) was judged with it, and
-        goes: whatever is there at the next start is this run's own, also when
-        its stop is cut short before it says anything."""
+        What that one's stop ended was judged with it, and goes with its entry:
+        the next start finds this run's own, also when its stop is cut short
+        before it says anything."""
         if self.state is None:
             return
         now = time.time()
@@ -669,15 +670,15 @@ class ServiceCore:
                 started=now,
                 stopped=0,
                 keeper=keeper_mod.client_identity(self.ptys.keeper),
+                ended=[],
             )
         except OSError as exc:
             log.error("this run was not recorded (%s)", exc)
         try:
-            self.state.set_resume_on_start([])
             stamps = self.state.get_auto_resumed()
             self.state.set_auto_resumed(crashresume.clean_auto_resumed(stamps, now))
         except OSError as exc:
-            log.error("what the last run left was not cleared (%s)", exc)
+            log.error("the old stamps of the loop guard were not cleared (%s)", exc)
 
     def record_stopping(self) -> None:
         """The stop sequence has begun: what tells a machine that was shut down
@@ -698,18 +699,33 @@ class ServiceCore:
 
     def start_resume(self) -> None:
         """The service is up: what `adopt_ptys` found an interruption to have
-        taken is taken up. For now it is logged and dropped."""
-        plan = self.state.get_interruption(self.app_id) if self.state is not None else None
-        if plan is None:
+        taken, or the last start left unfinished, is taken up (`resumer`). Not
+        beside a keeper that can't be read: the sessions may run in it, and the
+        plan waits, as the rows do."""
+        if self.state is None or self.store is None or self.keeper_unread:
             return
-        log.warning(
-            "interruption (%s): %d session(s) recorded, nothing resumes them yet",
-            plan["kind"], len(plan["entries"]),
-        )
+        if self.state.get_interruption(self.app_id) is None:
+            return
+        seconds = web_mod.debug_seconds
         try:
-            self.state.set_interruption(self.app_id, None)
-        except OSError as exc:
-            log.error("the interruption's plan was not removed (%s)", exc)
+            self._resumer = resumer.Resumer(
+                self,
+                settle_s=seconds("COLLINS_RESUME_SETTLE_S", resumer.SETTLE_S, self.debug),
+                stagger_s=seconds("COLLINS_RESUME_STAGGER_S", resumer.STAGGER_S, self.debug),
+            )
+            self._resumer.start()
+        except Exception:
+            log.exception("the interrupted sessions could not be taken up")
+
+    def stop_resume(self) -> None:
+        """Nothing more is resumed by this service; the plan stays in the state
+        for the next. Called again, it does nothing."""
+        going, self._resumer = self._resumer, None
+        if going is not None:
+            try:
+                going.stop()
+            except Exception:
+                log.exception("the resuming of interrupted sessions could not be stopped")
 
     def adopt_ptys(self) -> list[int]:
         """At start, before the store: every pty the keeper lists whose row
@@ -3329,6 +3345,36 @@ class ServiceCore:
         )
         return self.tools
 
+    def resume_request(self, session_id: str) -> dict | None:
+        """The `spawn` that resumes the session, as a window's tab makes it
+        (`MainWindow.open_session`, `TerminalTab._service_spawn`), for a resume
+        with no window behind it: the phone's and the resumer's. None for a
+        session the store does not know. No permission mode is brought back but
+        the sandbox's own."""
+        session = self.store.get_session(session_id)
+        if session is None:
+            return None
+        cols, rows = startsession_mod.DEFAULT_SIZE
+        request: dict = {
+            "t": "spawn",
+            "kind": "agent",
+            "cols": cols,
+            "rows": rows,
+            "cwd": session.resume_at or os.path.expanduser("~"),
+            "provider": session.provider,
+            "session": session_id,
+        }
+        if session.has_transcript:
+            request["jsonl_path"] = str(session.jsonl_path)
+        if self.state.is_sandboxed(session_id):
+            bypass = self.state.get_setting("sandbox_bypass_permissions")
+            request["sandbox"] = True
+            request["permission_mode"] = "bypassPermissions" if bypass else ""
+            box = self.state.sandbox_box(session_id)
+            if box:
+                request["sandbox_box"] = box
+        return request
+
     def _session_starter(self) -> startsession_mod.SessionStarter:
         """The service's start_session (one per core: it holds the queue)."""
         starter = getattr(self, "_starter", None)
@@ -5450,9 +5496,10 @@ class ServiceCore:
         """End every session the way *Stop sessions and quit* does (§3.10
         item 1): the ids of the agent sessions whose CLI runs (`Pty.cli_runs`:
         not a shell an agent left, nor a fork that wears its origin's id) are
-        recorded as `resume_on_start`, for the next start to tell what a
-        machine that was shut down took (`_note_interruption`); each agent session
-        runs its graceful close flow (the provider's exit keystrokes, the
+        recorded as `resume_on_start`, and in this run's own record, where the
+        next start reads what a machine that was shut down took
+        (`_note_interruption`); each agent session runs its graceful close
+        flow (the provider's exit keystrokes, the
         nudges, the worktree dialog answered, its budget, then the pty
         closed: SIGHUP, and SIGKILL after `CLOSE_GRACE_MS`); once every
         agent pty has exited, or `STOP_BOUND_S` has passed, `shutdown()`
@@ -5474,6 +5521,7 @@ class ServiceCore:
                 self.state.set_resume_on_start(ids)
             except Exception:
                 log.exception("could not record the sessions to resume")
+        self._update_run(ended=ids)
         for record in chosen:
             self._end_record(record)
         deadline = time.monotonic() + STOP_BOUND_S
@@ -5649,6 +5697,7 @@ class ServiceCore:
             log.exception("the prompts start_session still held could not be kept")
 
     def _stop_services(self) -> None:
+        self.stop_resume()
         self.cancel_restart()
         self.shells.stop()
         # Nothing that waits for a session to end goes on: a suspend empties

@@ -387,15 +387,17 @@ answers a 303 to `/` with the cookie.
 - **Trust is written last**, after everything else is checked, and only with the box
   ticked. A chat's folder is made after the checks, and removed with `os.rmdir` while
   nothing was started in it.
-- **Sandboxed or not at all, for the phone alone.** Where no box can be made the
+- **Sandboxed or not at all, where nobody is watching.** Where no box can be made the
   service starts the session with none, and its warning is painted in a terminal the
   phone does not see. So a spawn with no parent is `strict_sandbox`: with
   `session.sandboxed` false once it is up, or right before the prompt would be typed
   (a worktree that is refused is a second launch, with its box settled again), the
   prompt is a draft and the pty is closed (`_Spawn._no_box`). A resume is closed the
-  same way (`Launcher._awaits_box`), looked at until its launch is typed: a worktree
-  that is gone is checked out first, and the box made after it. The session's record
-  keeps its sandbox and its box. An agent's start_session and the window go on as
+  same way (`SessionStarter.require_box`), looked at until its launch is typed: a
+  worktree that is gone is checked out first, and the box made after it. The session's
+  record keeps its sandbox and its box. The request of a resume and this wait are the
+  resumer's too, after a crash (`ServiceCore.resume_request`; `collins-terminal-tab`).
+  An agent's start_session and the window go on as
   they did.
 - **Add project keeps off what touches a tree of ours** (`own_trees`: the CLI's
   directory and Collins' own, with this service's overrides): the tree, all in it and

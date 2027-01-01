@@ -97,6 +97,8 @@ class LaunchCore:
     def _session_starter(self):
         return self.starter
 
+    resume_request = ServiceCore.resume_request
+
     def last(self) -> FakeSession:
         return self.sessions[max(self.sessions)].session
 
@@ -816,6 +818,11 @@ def test_a_resume_that_is_refused(rig, old):
     rig.core.refusal = {"code": "refused", "msgid": HELD_BY_KEEPER_MSGID, "args": {}}
     page = rig.page(rig.launcher.resume("old", "phone"))
     assert (page["state"], page["text"]) == ("failed", (HELD_BY_KEEPER_MSGID, {}))
+
+
+def test_a_session_the_store_lost_is_not_asked_for(rig, old):
+    assert rig.launcher.resume("nobody", "phone") is None
+    assert rig.core.asked == []
 
 
 # -- a project ---------------------------------------------------------------------------------------------

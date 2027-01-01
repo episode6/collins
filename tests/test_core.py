@@ -1736,6 +1736,7 @@ def test_a_stop_records_the_sessions_whose_cli_ran(app_state, tmp_path, monkeypa
     fork under its origin's id, which would name the origin."""
     monkeypatch.setenv("SHELL", "/bin/sh")
     core, state = _core_with_state(app_state, tmp_path)
+    core._note_run()
     monkeypatch.setattr(core.ptys, "_record", None)  # the rows are not the point
     srv = loopback.LoopbackServer(core)
     client = srv.connect(lambda *a: None, lambda e: None)
@@ -1756,6 +1757,7 @@ def test_a_stop_records_the_sessions_whose_cli_ran(app_state, tmp_path, monkeypa
         done = []
         assert core.stop_sessions(done=lambda: done.append(True)) == [ORIGIN]
         assert state.get_resume_on_start() == [ORIGIN]
+        assert state.get_service_run(core.app_id)["ended"] == [ORIGIN]
         assert pump(20, lambda: bool(done))
     finally:
         srv.shutdown()
@@ -6546,15 +6548,23 @@ def test_what_archives_by_itself_ends_nothing(away):
     assert _stays(away, pty)
 
 
-def test_the_setting_takes_its_two_words(away):
-    entry = {"t": "state.set", "key": "settings", "entry": "archive_running_session"}
-    away.client.request({**entry, "value": "exit"})
-    assert away.state.get_setting("archive_running_session") == "exit"
-    for word in ("detach", "background", ""):
+@pytest.mark.parametrize(
+    "key,taken,refuses",
+    [
+        ("archive_running_session", ("exit",), ("detach", "background", "")),
+        ("resume_interrupted_sessions", ("continue", "reopen", "off"), ("on", "")),
+    ],
+)
+def test_a_choice_takes_its_words_alone(away, key, taken, refuses):
+    entry = {"t": "state.set", "key": "settings", "entry": key}
+    for word in taken:
+        away.client.request({**entry, "value": word})
+        assert away.state.get_setting(key) == word
+    for word in refuses:
         with pytest.raises(loopback.RequestRefused) as refused:
             away.client.request({**entry, "value": word})
         assert refused.value.error == "invalid"
-    assert away.state.get_setting("archive_running_session") == "exit"
+    assert away.state.get_setting(key) == taken[-1]
 
 
 def _archived_rows(away):

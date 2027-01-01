@@ -4089,7 +4089,7 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `process_baselines` | map | yes | Session id to the processes that don't count as it being busy. |
 | `session_forwards` | map | yes | A session id to the id it continued under. |
 | `pending_detaches` | map | yes | Session id to a background handoff still to be replayed. |
-| `resume_on_start` | list | no | The sessions the last stop ended, emptied by the next start. |
+| `resume_on_start` | list | no | The sessions the last stop ended, for want of a keeper to leave them to. |
 | `ptys` | map | no | The pty table, by app id. |
 | `pty_next_id` | map | no | The next pty id, by app id. |
 | `inflight_copies` | list | no | The tree copies `fs.paste` has in flight. |
@@ -4113,6 +4113,7 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `title_model` | string | The `--model` for generated session titles; empty is automatic. |
 | `icon_model` | string | The `--model` for generated project icons; empty is automatic. |
 | `auto_renew_login` | boolean | Repair an expired CLI login with one headless run. |
+| `resume_interrupted_sessions` | string | What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and `continue` resume them. |
 | `worktree_new_sessions` | boolean | Start new sessions in a git worktree. |
 | `clone_directory` | string | Where a cloned repository goes by default. |
 | `sandbox_new_sessions` | boolean | Start new sessions sandboxed. |

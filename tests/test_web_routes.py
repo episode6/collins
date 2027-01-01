@@ -1213,6 +1213,13 @@ def test_a_session_is_resumed(lists):
     assert "no pty" in lists.get(location(lists.post(f"/s/{two}/resume"))).text
 
 
+def test_a_session_gone_since_the_lists_were_read_is_not_found(lists, monkeypatch):
+    [one] = lists.stage(("first", "/w/alpha"))
+    monkeypatch.setattr(lists.core, "resume_request", lambda _session_id: None)
+    assert lists.post(f"/s/{one}/resume").status == lists.post(f"/s/{uuid.uuid4()}/resume").status == 404
+    assert lists.core.asked == []
+
+
 def test_a_project_is_added(lists, tmp_path):
     thing = tmp_path / "a thing"
     thing.mkdir()

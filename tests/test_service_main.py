@@ -712,7 +712,7 @@ def test_the_stop_is_recorded_before_anything_else_of_it():
     )
     service._stopped = lambda: None
     service.stop()
-    assert said[0] == "record_stopping" and "stop_web" in said
+    assert said[:2] == ["record_stopping", "stop_resume"] and "stop_web" in said
     service.stop()
     assert said.count("record_stopping") == 1
 

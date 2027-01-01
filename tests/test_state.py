@@ -221,6 +221,23 @@ def test_running_session_behavior_settings(app_state):
     assert fresh.get_setting("quit_with_running_sessions") == "exit"
 
 
+def test_interrupted_sessions_are_reopened_unless_told_otherwise(app_state):
+    """A word that is none of the three, from a file somebody edited or a build
+    that had others, is the default and never `continue`."""
+    key = "resume_interrupted_sessions"
+    service = app_state.AppState(migrate=True, device=False)
+    assert service.get_setting(key) == "reopen"
+    for word in ("off", "continue", "reopen"):
+        service.set_setting(key, word)
+        assert app_state.AppState().get_setting(key) == word
+    path = app_state._STATE_FILE
+    for stored in ("on", "", None, True):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["settings"][key] = stored
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert app_state.AppState(migrate=True, device=False).get_setting(key) == "reopen"
+
+
 @pytest.mark.parametrize("stored", ["detach", "background", "", "never"])
 def test_an_archive_answer_that_is_gone_reads_as_ask_and_is_written_so(app_state, stored):
     """Leaving the session running (`detach`), or handing it to the CLI
@@ -1924,11 +1941,16 @@ def test_the_last_run_is_kept_per_app_id_and_moved_field_by_field(app_state, mon
     state.set_service_run(app, stopped=20.5)  # nothing moved, nothing written
     assert len(said) == 3
     again = app_state.AppState()
-    mine = {"boot": "b1", "started": 10.5, "stopped": 20.5, "keeper": [42, 1000]}
+    mine = {"boot": "b1", "started": 10.5, "stopped": 20.5, "keeper": [42, 1000], "ended": []}
     assert again.get_service_run(app) == mine
-    assert again.get_service_run(other) == {"boot": "b1", "started": 5, "stopped": 6, "keeper": None}
+    others = {"boot": "b1", "started": 5, "stopped": 6, "keeper": None, "ended": []}
+    assert again.get_service_run(other) == others
     again.get_service_run(app)["keeper"].append(1)  # a copy
     assert again.get_service_run(app)["keeper"] == [42, 1000]
+    one = "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+    again.set_service_run(app, ended=[one])
+    last = app_state.AppState()
+    assert last.get_service_run(app) == {**mine, "ended": [one]} and last.get_service_run(other) == others
 
 
 def test_the_plan_is_kept_per_app_id_until_it_is_removed(app_state, monkeypatch):
@@ -1970,7 +1992,7 @@ def test_what_the_file_holds_of_an_interruption_is_cleaned(app_state):
     data["auto_resumed"] = ["x"]
     path.write_text(json.dumps(data))
     state = app_state.AppState()
-    assert state.service_runs == {"com.example.A": run}
+    assert state.service_runs == {"com.example.A": {**run, "ended": []}}
     assert state.interruptions == {"com.example.A": _plan()}
     assert state.auto_resumed == {}
 

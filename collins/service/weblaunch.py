@@ -17,7 +17,7 @@ A draft that could not be written is on the launch's page, to copy.
 
 **A session that was to be sandboxed is, or it does not run.** One that asked for
 a box and got none is ended before anything is typed into it, whether it was
-started (`startsession._Spawn._no_box`) or resumed (`Launcher._awaits_box`).
+started (`startsession._Spawn._no_box`) or resumed (`SessionStarter.require_box`).
 
 **A form that is sent twice starts one session.** Each form that is served has a
 word of its own (`once`), and the same form with the same words in it is the
@@ -494,31 +494,15 @@ class Launcher:
 
     # -- a resume ------------------------------------------------------------------------
 
-    def resume(self, session_id: str, device: str) -> str:
-        """Resume the session, which is one the lists have: the launch's id, or
-        "" for one that runs already. The request is the one a window's tab
-        makes of it (`MainWindow.open_session`, `TerminalTab._service_spawn`)."""
+    def resume(self, session_id: str, device: str) -> str | None:
+        """Resume the session: the launch's id, "" for one that runs already, or
+        None for one the store does not know (any more), of which nothing is
+        asked (`ServiceCore.resume_request`)."""
         core = self._core
         session = core.store.get_session(session_id)
-        cols, rows = startsession.DEFAULT_SIZE
-        request: dict = {
-            "t": "spawn",
-            "kind": "agent",
-            "cols": cols,
-            "rows": rows,
-            "cwd": session.resume_at or os.path.expanduser("~"),
-            "provider": session.provider,
-            "session": session_id,
-        }
-        if session.has_transcript:
-            request["jsonl_path"] = str(session.jsonl_path)
-        if core.state.is_sandboxed(session_id):
-            bypass = core.state.get_setting("sandbox_bypass_permissions")
-            request["sandbox"] = True
-            request["permission_mode"] = "bypassPermissions" if bypass else ""
-            box = core.state.sandbox_box(session_id)
-            if box:
-                request["sandbox_box"] = box
+        request = core.resume_request(session_id)
+        if request is None:
+            return None
         reply = core.ask(request)
         if not reply.get("ok") and reply.get("msgid") == ALREADY_RUNNING_MSGID:
             return ""
@@ -534,24 +518,13 @@ class Launcher:
         )
         if not reply.get("ok"):
             launch.refusal = reply.get("msgid") or BROKEN, reply.get("args") or {}
-        elif request.get("sandbox") and self._awaits_box(launch):
-            core._session_starter().timeout_add(startsession.POLL_MS, lambda: self._awaits_box(launch))
-        return self._keep(launch)
+        elif request.get("sandbox"):
 
-    def _awaits_box(self, launch: Launch) -> bool:
-        """Whether it is still to be seen if the resumed session, which is to be
-        sandboxed, has its box: a worktree that is gone is checked out again
-        first, off the main loop, and the box made after it. One that has none
-        is closed. Nothing was typed into it, and its record keeps its box."""
-        record = launch.resumed
-        if record is None or self._core.sessions.get(record.pty_id) is not record:
-            return False
-        if record.session.launch_pending:
-            return True
-        if not record.session.sandboxed:
-            launch.refusal = NOT_RESUMED, {}
-            self._core._session_starter().end(record)
-        return False
+            def refused() -> None:
+                launch.refusal = NOT_RESUMED, {}
+
+            core._session_starter().require_box(launch.resumed, refused)
+        return self._keep(launch)
 
     # -- the launches ----------------------------------------------------------------------
 

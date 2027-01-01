@@ -32,6 +32,8 @@ SPEC_SERVICE_SETTINGS = {
     "gh_welcome_dismissed",
     # Added after the spec: how long a finish waits for its notify_command.
     "notify_finish_delay",
+    # What becomes of the sessions a crash took (crashresume.py).
+    "resume_interrupted_sessions",
     # The shells' browser redirect (browser_shim.py).
     "redirect_browser_opens",
     # Client reach: the default for new sessions, and the owner's off switch
@@ -77,7 +79,7 @@ NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown", "reach_route
 # the web interface's five.
 NEW_SERVICE_SETTINGS = {
     "notify_command", "notify_finish_delay", "redirect_browser_opens", "reach_new_sessions", "reach_exec",
-    "session_env", "reach_session_env",
+    "resume_interrupted_sessions", "session_env", "reach_session_env",
     "web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names",
 }
 

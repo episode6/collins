@@ -88,11 +88,12 @@ def test_group_names_are_unique():
     assert len(set(prefslayout.GROUPS)) == len(prefslayout.GROUPS)
 
 
-def test_token_use_holds_the_four_rows_in_order():
+def test_token_use_holds_its_rows_in_order():
     assert prefslayout.TOKEN_USE_ROWS == (
         "title_model",
         "icon_model",
         "auto_renew_login",
+        "resume_interrupted_sessions",
         "model_list",
     )
 

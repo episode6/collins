@@ -3617,7 +3617,7 @@ STATE_KEYS: Mapping[str, StateKey] = {
     "session_forwards": StateKey("map", True, "A session id to the id it continued under."),
     "pending_detaches": StateKey("map", True, "Session id to a background handoff still to be replayed."),
     "resume_on_start": StateKey(
-        "list", False, "The sessions the last stop ended, emptied by the next start.",
+        "list", False, "The sessions the last stop ended, for want of a keeper to leave them to.",
     ),
     "ptys": StateKey("map", False, "The pty table, by app id."),
     "pty_next_id": StateKey("map", False, "The next pty id, by app id."),
@@ -3676,6 +3676,11 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     ),
     "icon_model": ServiceSetting("string", "The `--model` for generated project icons; empty is automatic."),
     "auto_renew_login": ServiceSetting("boolean", "Repair an expired CLI login with one headless run."),
+    "resume_interrupted_sessions": ServiceSetting(
+        "string",
+        "What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and "
+        "`continue` resume them.",
+    ),
     "worktree_new_sessions": ServiceSetting("boolean", "Start new sessions in a git worktree."),
     "clone_directory": ServiceSetting("string", "Where a cloned repository goes by default."),
     "sandbox_new_sessions": ServiceSetting("boolean", "Start new sessions sandboxed."),

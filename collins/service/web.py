@@ -251,7 +251,7 @@ def _on_thread(work: Callable[[], object], landed: Callable[[Any], None]) -> Non
     threading.Thread(target=run, name="collins-web-worker", daemon=True).start()
 
 
-def _debug_seconds(name: str, default: float, debug: bool) -> float:
+def debug_seconds(name: str, default: float, debug: bool) -> float:
     """*default*, or a check's own number, read only beside the debug API."""
     if debug:
         try:
@@ -289,8 +289,8 @@ class WebFront:
         self._ensure_certificate = ensure
         self._run = run
         self._clock = clock
-        self.idle_s = _debug_seconds("COLLINS_WEB_IDLE_S", CONNECTION_IDLE_S, debug)
-        self.total_s = _debug_seconds("COLLINS_WEB_TOTAL_S", CONNECTION_TOTAL_S, debug)
+        self.idle_s = debug_seconds("COLLINS_WEB_IDLE_S", CONNECTION_IDLE_S, debug)
+        self.total_s = debug_seconds("COLLINS_WEB_TOTAL_S", CONNECTION_TOTAL_S, debug)
         self.sweep_s = min(SWEEP_S, self.total_s)
 
         self.running = False
@@ -1365,6 +1365,9 @@ class WebFront:
             self._refuse(msg, 404)
             return
         launch = self.launcher.resume(asked.name, asked.device) if found["session"]["resumable"] else ""
+        if launch is None:
+            self._refuse(msg, 404)  # gone since the lists were read, as if they had not had it
+            return
         self._see_other(msg, f"/launch/{launch}" if launch else f"/s/{asked.name}")
 
     def _launch(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
