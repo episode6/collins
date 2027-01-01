@@ -1,9 +1,10 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 """The resumer (`collins.service.resumer`, spec ~/specs/collins/
-resume-after-crash.md §3.7) on a fake core, clock and timers, over a real
+resume-after-crash.md §3.7, §3.8) on a fake core, clock and timers, over a real
 state: what is started of a plan, when, in which order, what each entry ends as,
-and what the person is told of it. How the plan comes about is `tests/test_interruption.py`'s, and the
-whole road `scripts/check_crash_resume.py`'s.
+who is asked to go on and who is not, and what the person is told of it. How the plan
+comes about is `tests/test_interruption.py`'s, and the whole road
+`scripts/check_crash_resume.py`'s.
 """
 
 import json
@@ -19,7 +20,18 @@ from collins.api.protocol import ALREADY_RUNNING_MSGID
 from collins.i18n import english
 from collins.service import resumer
 from collins.service.core import ServiceCore
-from collins.service.resumer import FACTS_WAIT_S, LAUNCH_WAIT_S, RESUME_MAX, SETTLE_S, STAGGER_S, Resumer
+from collins.service.resumer import (
+    FACTS_WAIT_S,
+    LAUNCH_WAIT_S,
+    MESSAGE_HOLD_S,
+    MESSAGE_POLL_MS,
+    READY_POLLS,
+    RESUME_MAX,
+    SETTLE_S,
+    STAGGER_S,
+    TAKEN_WAIT_S,
+    Resumer,
+)
 from collins.service.startsession import SessionStarter
 
 APP = "com.example.App"
@@ -61,6 +73,41 @@ class Store:
             handler(self, True)
 
 
+class Session:
+    """A session on the service as the resumer reads one: its box is free from
+    the moment its CLI is up, and what it is sent opens a turn a second later."""
+
+    def __init__(self, core, session_id, sandboxed) -> None:
+        self.core = core
+        self.session_id = session_id
+        self.sandboxed = sandboxed
+        self.launch_pending = core.pending
+        self.fork = False
+        self.turn_seen = self.closing = False
+        self.at_work = False  # the CLI says so, and it is not known yet if that is a turn
+        self.box = True
+        self.touched = False  # somebody typed in it
+        self.running = True
+        self.record = None
+        self.host = SimpleNamespace(alive=lambda: self.running)
+        self.pty = SimpleNamespace(had_input=lambda: self.touched)
+
+    def turn_pending(self):
+        return self.at_work
+
+    def takes_prompt(self):
+        return self.record.cli_ever_ran and self.box
+
+    def inject_prompt_unfocused(self, text):
+        self.core.sent.append((self.core.clock.now / 1000, self.session_id, text))
+        self.core.sent_on_disk.append(messages(on_disk(self.core)["interruptions"][APP]))
+        if self.core.on_send is not None:
+            self.core.on_send()
+        self.touched = True
+        if self.core.takes:
+            self.core.clock.timeout_add(1000, lambda: setattr(self, "turn_seen", True))
+
+
 class Core:
     app_id = APP
 
@@ -81,6 +128,10 @@ class Core:
         self.stamps_at_ask: list[dict] = []
         self.told: list[tuple[str, bool]] = []  # each row as it reads, and its `always`
         self.on_tell = None
+        self.sent: list[tuple[float, str, str]] = []  # seconds since the start, who, and what
+        self.sent_on_disk: list[dict] = []  # what the plan on the disk said right then
+        self.on_send = None
+        self.takes = True  # what is typed starts a turn
         self.starter = SessionStarter(self, self.clock.timeout_add, self.clock.source_remove)
 
     resume_request = ServiceCore.resume_request
@@ -118,10 +169,8 @@ class Core:
 
     def spawn(self, session_id, sandboxed=False) -> int:
         pty = 100 + len(self.sessions) + len(self.closed) * 50
-        session = SimpleNamespace(
-            session_id=session_id, sandboxed=sandboxed, launch_pending=self.pending, fork=False
-        )
-        record = SimpleNamespace(pty_id=pty, session=session, cli_ever_ran=False)
+        session = Session(self, session_id, sandboxed)
+        record = session.record = SimpleNamespace(pty_id=pty, session=session, cli_ever_ran=False)
         self.sessions[pty] = record
         self.ptys.ptys[pty] = object()
         if self.up_after is not None:
@@ -139,6 +188,16 @@ class Core:
 def on_disk(core) -> dict:
     path = core.state_file
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def messages(plan) -> dict[int, str]:
+    """What each entry says of its message, by its session's number."""
+    said = {}
+    for entry in plan["entries"]:
+        if "message" in entry:
+            why = entry.get("message_why")
+            said[int(entry["session"][:8], 16)] = entry["message"] + (f" ({why})" if why else "")
+    return said
 
 
 @pytest.fixture
@@ -172,14 +231,24 @@ def rig(app_state, tmp_path, caplog):
         path.write_text(json.dumps({**kind, "timestamp": at.isoformat()}) + "\n")
         return path.stat().st_size
 
+    def owed(n, minutes_ago=5.0, **more):
+        """An entry whose session was at work when it went down."""
+        size = wrote(n, minutes_ago, working=True)
+        return {"session": sid(n), "state": "pending", "size": size, **more}
+
     def plan(*entries, found=NOW - 30, **more):
         listed = [e if isinstance(e, dict) else {"session": sid(e), "state": "pending"} for e in entries]
         run = {"boot": "b", "started": NOW - 9000, "stopped": 0, "keeper": None}
         core.state.set_interruption(APP, {**crashresume.new_plan("crash", listed, run, found), **more})
 
+    def land(work, landed, between):
+        result = work()
+        between()
+        landed(result)
+
     def on_thread(work, landed):
         if rig.hold:
-            later.append(lambda: landed(work()))
+            later.append(lambda between=lambda: None: land(work, landed, between))
         else:
             landed(work())
 
@@ -202,11 +271,17 @@ def rig(app_state, tmp_path, caplog):
 
     rig = SimpleNamespace(
         core=core, clock=core.clock, state=core.state, store=core.store, know=know, wrote=wrote, plan=plan,
+        owed=owed, session=lambda n: one_live(core, sid(n)), settled={},
         start=start, hold=False, later=later, outcomes=outcomes, resumer=None,
         run=lambda *entries, **more: (plan(*entries, **more), start(), core.clock.advance(600_000)),
         left=lambda: core.state.get_interruption(APP),
     )
     return rig
+
+
+def one_live(core, session_id):
+    [record] = [r for r in core.sessions.values() if r.session.session_id == session_id]
+    return record.session
 
 
 def test_a_session_is_resumed_and_the_plan_goes(rig, tmp_path):
@@ -318,12 +393,6 @@ def test_what_is_none_to_resume_is_that_whatever_else_is_so(rig, nothing_starts)
         4: f"skipped ({nothing_starts})", 5: f"skipped ({nothing_starts})",
     }
     assert rig.core.asked == [] and rig.left() is None
-
-
-def test_continue_resumes_as_reopen_does(rig):
-    rig.state.set_setting(crashresume.SETTING, "continue")
-    rig.run(1)
-    assert rig.outcomes() == {1: "resumed"}
 
 
 def test_no_cli_starts_nothing(rig):
@@ -493,6 +562,102 @@ def test_a_session_somebody_has_is_not_asked_for(rig, up):
     assert rig.core.order() == [sid(2)]
     assert rig.left()["entries"][0] == {"session": sid(1), "state": "running"}
     assert rig.core.closed == [] and set(rig.state.get_auto_resumed()) == {sid(2)}
+
+
+@pytest.mark.parametrize("setting, stamped, age", [
+    ("off", False, 30), ("reopen", True, 30), ("reopen", False, 2 * crashresume.PLAN_STALE_S),
+], ids=["off", "held", "stale"])
+def test_a_session_somebody_has_is_not_said_to_be_stopped(rig, setting, stamped, age):
+    """Whatever would have kept it from being started."""
+    rig.state.set_setting(crashresume.SETTING, setting)
+    if stamped:
+        rig.state.set_auto_resumed({sid(1): NOW - 600})
+    rig.core.spawn(sid(1))
+    rig.run(1, found=NOW - age)
+    assert rig.outcomes() == {1: "running"}
+    assert rig.core.asked == [] and rig.core.told == [] and rig.left() is None
+
+
+NOTE = {"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "x"}}
+PROMPT = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"content": "x"}}
+# What a CLI that is hung up on writes as it goes.
+DYING = (
+    {"type": "user", "message": {"content": [{"type": "tool_result", "content": "Exit code 137"}]}},
+    {"type": "queue-operation", "operation": "enqueue", "content": "<status>killed</status>"},
+)
+
+
+@pytest.fixture
+def grow(tmp_path):
+    def grow(*records, n=1):
+        with open(tmp_path / f"{sid(n)}.jsonl", "a", encoding="utf-8") as fh:
+            fh.writelines((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records)
+
+    return grow
+
+
+def test_one_that_somebody_resumed_and_ended_is_not_brought_back(rig, grow):
+    """A prompt, an answer, or the CLI's own note on a task it lost, which only a
+    resume writes. Without the size it had nothing says so. Told of to nobody."""
+    ended = {n: {"session": sid(n), "state": "pending", "size": rig.wrote(n)} for n in (1, 2, 3, 4, 5)}
+    del ended[5]["size"]
+    rig.plan(*ended.values())
+    rig.start()
+    rig.clock.advance(SETTLE - 1)
+    for n, record in ((2, PROMPT), (3, {"type": "assistant"}), (4, NOTE), (5, PROMPT)):
+        grow(record, n=n)
+    rig.clock.advance(60_000)
+    opened = "skipped (opened)"
+    assert rig.outcomes() == {1: "resumed", 2: opened, 3: opened, 4: opened, 5: "resumed"}
+    assert rig.core.order() == [sid(1), sid(5)] == sorted(rig.state.get_auto_resumed())
+    [(text, _always)] = rig.core.told
+    assert text.endswith("(2): task 1, task 5")
+
+
+def test_the_last_words_of_a_dying_cli_are_nobodys(rig, grow):
+    """It was still at it when the start took the transcript's size."""
+    rig.plan({"session": sid(1), "state": "pending", "size": rig.wrote(1)})
+    grow(*DYING)
+    rig.start()
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed"}
+
+
+def test_whatever_is_written_after_the_reading_is_no_dying_clis(rig, grow):
+    rig.plan(*({"session": sid(n), "state": "pending", "size": rig.wrote(n, n)} for n in (1, 2)))
+    grow(*DYING, n=2)
+    rig.start()
+    rig.clock.advance(SETTLE + 1000)
+    assert rig.core.order() == [sid(1)]
+    grow({"type": "system"}, n=2)
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "skipped (opened)"}
+
+
+def test_with_nothing_read_it_goes_by_the_length_at_the_start(rig, grow):
+    rig.hold = True
+    rig.plan(*({"session": sid(n), "state": "pending", "size": rig.wrote(n)} for n in (1, 2)))
+    grow(*DYING, n=2)
+    rig.start()
+    rig.clock.advance(SETTLE + int(FACTS_WAIT_S * 1000) + 60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "skipped (opened)"}
+
+
+def test_one_that_is_open_while_the_transcripts_are_read_is_its_owners(rig, grow):
+    """The note says that it was resumed, and it runs; or it did until its turn."""
+    rig.hold = True
+    rig.plan(*({"session": sid(n), "state": "pending", "size": rig.wrote(n, n)} for n in (1, 2, 3)))
+    rig.start()
+    rig.clock.advance(SETTLE)
+    ptys = [rig.core.spawn(sid(n)) for n in (2, 3)]
+    for n in (2, 3):
+        grow(NOTE, n=n)
+    [land] = rig.later
+    rig.hold = False
+    land()
+    rig.core.gone(ptys[1])
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "running", 3: "skipped (opened)"}
 
 
 def test_a_shell_that_is_gone_before_its_cli_came(rig):
@@ -799,8 +964,7 @@ def test_put_away_meanwhile_it_is_not_started(rig):
 
 @pytest.mark.parametrize("age", [60, crashresume.PLAN_STALE_S - SETTLE_S])
 def test_a_plan_left_unfinished_goes_on_where_it_was(rig, age):
-    """A message it owes keeps no plan."""
-    done = {"session": sid(1), "state": "resumed", "message": "due"}
+    done = {"session": sid(1), "state": "resumed"}
     rig.run(done, 2, {"session": sid(3), "state": "failed", "why": "refused"}, found=NOW - age)
     assert rig.core.order() == [sid(2)] and rig.left() is None
     assert rig.outcomes() == {1: "resumed", 2: "resumed", 3: "failed (refused)"}
@@ -919,6 +1083,731 @@ def test_a_plan_that_is_only_in_memory_is_taken_up(rig, monkeypatch):
     rig.start()
     rig.clock.advance(60_000)
     assert rig.outcomes() == {1: "resumed"}
+
+
+# -- the message --------------------------------------------------------------------------------------------
+
+RESUMED_1 = ("Sessions resumed after the machine went down unexpectedly (1): task 1", False)
+ASKED_1 = ("Asked to go on where they left off (1): task 1", False)
+NOT_ASKED_1 = ("Resumed, but not asked to go on (1): task 1", False)
+# From a launch to its message: the CLI is up by the first look.
+READY = MESSAGE_POLL_MS * READY_POLLS
+
+
+@pytest.fixture
+def going_on(rig, monkeypatch):
+    """The rig with the setting at `continue`, keeping what the plan said of
+    each message as it went."""
+    rig.state.set_setting(crashresume.SETTING, "continue")
+    real = rig.state.set_interruption
+
+    def keep(app_id, plan):
+        if plan is None:
+            rig.settled = messages(rig.left())
+        real(app_id, plan)
+
+    monkeypatch.setattr(rig.state, "set_interruption", keep)
+    return rig
+
+
+def launched(rig, *entries, **more):
+    """The first of *entries* has just been asked for."""
+    rig.plan(*entries, **more)
+    rig.start()
+    rig.clock.advance(SETTLE)
+    assert messages(rig.left()) == {1: "due"} and rig.core.sent == []
+
+
+def test_one_that_was_at_work_is_asked_to_go_on_once(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    assert messages(on_disk(rig.core)["interruptions"][APP]) == {1: "due"}
+    rig.clock.advance(READY)
+    facts = crashresume.TranscriptFacts(working=True, last_at=NOW - 300)
+    now = NOW + (SETTLE + READY) / 1000
+    assert rig.core.sent == [((SETTLE + READY) / 1000, sid(1), crashresume.message("crash", facts, now))]
+    assert rig.core.sent_on_disk == [{1: "sent"}]
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.settled == {1: "sent"}
+    assert rig.core.told == [RESUMED_1, ASKED_1]
+    assert rig.left() is None and rig.resumer.over and not rig.clock.sources
+
+
+@pytest.mark.parametrize("setting", ["reopen", "off"])
+def test_only_continue_asks(rig, setting):
+    rig.state.set_setting(crashresume.SETTING, setting)
+    rig.run(rig.owed(1), {**rig.owed(2), "state": "running"})
+    assert rig.core.sent == [] and len(rig.core.told) == 1 and rig.left() is None
+
+
+def test_who_is_owed_nothing(going_on):
+    """One that was idle, one nothing is known of, one with no time in its
+    transcript, one whose last word is over a day old; and what was not resumed."""
+    rig = going_on
+    day = crashresume.CONTINUE_MAX_AGE_S / 60
+    idle = {"session": sid(1), "state": "pending", "size": rig.wrote(1, 5)}
+    no_size = rig.owed(2)
+    del no_size["size"]
+    timeless = rig.know(3)
+    timeless.write_text('{"type": "assistant"}\n')
+    no_time = {"session": sid(3), "state": "pending", "size": timeless.stat().st_size}
+    rig.state.set_auto_resumed({sid(6): NOW - 600})
+    rig.state.set_archived(sid(7), True)
+    rig.core.answers = {sid(8): "no"}
+    entries = [idle, no_size, no_time, rig.owed(4, day), rig.owed(5, day - 2)]
+    rig.run(*entries, *(rig.owed(n) for n in (6, 7, 8)))
+    assert [int(who[:8], 16) for _at, who, _text in rig.core.sent] == [5]
+    assert rig.settled == {5: "sent"}
+
+
+def test_with_the_transcripts_not_read_in_time_nobody_is_asked(going_on):
+    rig = going_on
+    rig.hold = True
+    rig.run(rig.owed(1))
+    assert rig.outcomes() == {1: "resumed"} and rig.settled == {} and rig.core.sent == []
+
+
+@pytest.mark.parametrize("theirs", ["there already", "refused"])
+def test_one_that_somebody_opened_first_is_asked_on_the_same_terms(going_on, theirs):
+    rig = going_on
+    rig.plan(rig.owed(1))
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    pty = rig.core.spawn(sid(1))
+    if theirs == "refused":  # it comes between the look and the request
+        rig.core.answers = {sid(1): ALREADY_RUNNING_MSGID}
+        rig.core.gone(pty)
+        real = rig.core.ask
+
+        def ask(message):
+            rig.core.spawn(sid(1))
+            return real(message)
+
+        rig.core.ask = ask
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "running"} and len(rig.core.sent) == 1
+    assert rig.settled == {1: "sent"} and rig.core.told == [ASKED_1]
+
+
+@pytest.mark.parametrize("did", ["touched", "turn_seen", "closing"])
+@pytest.mark.parametrize("state", ["resumed", "running"])
+def test_never_behind_a_person(going_on, did, state):
+    """They typed something, or had a turn by a road the pty never sees, or are
+    closing it: at the last look before it would have been typed."""
+    rig = going_on
+    rig.plan(rig.owed(1))
+    rig.start(found_now=True)
+    if state == "running":
+        rig.clock.advance(SETTLE - 1)
+        rig.core.spawn(sid(1))
+        rig.clock.advance(1)
+    else:
+        rig.clock.advance(SETTLE)
+    rig.clock.advance(READY - MESSAGE_POLL_MS)
+    setattr(rig.session(1), did, True)
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (somebody)"}
+    assert rig.outcomes() == {1: state}
+    assert rig.core.told == ([RESUMED_1] if state == "resumed" else []) + [NOT_ASKED_1]
+
+
+def test_one_that_ended_is_not_asked(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.clock.advance(1000)
+    rig.session(1).running = False  # its shell exited, its pty still being put away
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (ended)"}
+    assert rig.core.told == [RESUMED_1]  # and nothing of a session that runs on
+
+
+def test_one_that_never_came_up_is_told_of_as_that_alone(going_on):
+    rig = going_on
+    rig.core.up_after = None
+    launched(rig, rig.owed(1))
+    rig.clock.advance(200)
+    rig.core.gone(100)
+    rig.clock.advance(600_000)
+    assert rig.outcomes() == {1: "failed (exited)"} and rig.settled == {1: "unsent (ended)"}
+    assert rig.core.told == [("Not resumed automatically (1): task 1", False)]
+
+
+def test_one_without_its_box_is_not_asked(going_on):
+    """A client resumed it, and it came up unsandboxed."""
+    rig = going_on
+    rig.state.set_sandboxed(sid(1), True, BOX)
+    rig.plan(rig.owed(1))
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    rig.core.spawn(sid(1), sandboxed=False)
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (no-box)"}
+    assert rig.core.told == [NOT_ASKED_1]
+
+
+@pytest.mark.parametrize("boxes", [True, False])
+def test_a_box_is_asked_for_only_once_the_launch_is_typed(going_on, boxes):
+    """Its worktree is checked out again first, and has no box meanwhile."""
+    rig = going_on
+    rig.state.set_sandboxed(sid(1), True, BOX)
+    rig.core.boxes, rig.core.pending = False, True
+    launched(rig, rig.owed(1))
+    rig.clock.advance(20_000)
+    assert messages(rig.left()) == {1: "due"} and rig.core.sent == []
+    rig.session(1).sandboxed = boxes
+    rig.session(1).launch_pending = False
+    rig.clock.advance(600_000)
+    if boxes:
+        assert len(rig.core.sent) == 1 and rig.settled == {1: "sent"}
+    else:
+        assert rig.core.sent == [] and rig.settled == {1: "unsent (no-box)"}
+        assert rig.core.told == [("Not resumed automatically (1): task 1", False)]
+    assert rig.left() is None and not rig.clock.sources
+
+
+def test_no_box_after_it_was_told_of_as_resumed_with_its_message_due(going_on):
+    rig = going_on
+    rig.state.set_sandboxed(sid(1), True, BOX)
+    rig.core.boxes, rig.core.pending = False, True
+    launched(rig, rig.owed(1))
+    rig.clock.advance(int(LAUNCH_WAIT_S * 1000) + 5000)
+    assert rig.core.told == [RESUMED_1] and not rig.resumer.over
+    rig.session(1).launch_pending = False
+    rig.clock.advance(600_000)
+    assert rig.settled == {1: "unsent (no-box)"} and rig.core.closed == [100]
+    assert rig.core.told == [RESUMED_1, ("Not resumed automatically (1): task 1", False)]
+    assert rig.left() is None and not rig.clock.sources
+
+
+@pytest.mark.parametrize("what", ["launch_pending", "at_work"])
+def test_what_is_waited_for(going_on, what):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    setattr(rig.session(1), what, True)
+    rig.clock.advance(60_000)
+    assert rig.core.sent == [] and messages(rig.left()) == {1: "due"}
+    setattr(rig.session(1), what, False)
+    rig.clock.advance(MESSAGE_POLL_MS * (READY_POLLS - 1))
+    assert rig.core.sent == []
+    rig.clock.advance(MESSAGE_POLL_MS)
+    assert len(rig.core.sent) == 1
+
+
+def test_the_box_has_to_stay_free(going_on):
+    """A dialog can draw itself right after a first free box."""
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY - MESSAGE_POLL_MS)  # one more look and it would be typed
+    rig.session(1).box = False
+    rig.clock.advance(MESSAGE_POLL_MS)
+    rig.session(1).box = True
+    rig.clock.advance(MESSAGE_POLL_MS * (READY_POLLS - 1))
+    assert rig.core.sent == []
+    rig.clock.advance(MESSAGE_POLL_MS)
+    assert len(rig.core.sent) == 1
+
+
+def test_a_box_that_never_comes_free_is_waited_for_no_longer_than_so_long(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.session(1).box = False
+    rig.clock.advance(int(MESSAGE_HOLD_S * 1000) - 1)
+    assert messages(rig.left()) == {1: "due"}
+    rig.clock.advance(1)
+    assert rig.settled == {1: "unsent (not-ready)"} and rig.resumer.over
+    rig.session(1).box = True
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.core.told == [RESUMED_1, NOT_ASKED_1]
+
+
+def test_a_message_that_opens_no_turn_is_not_typed_again(going_on):
+    """It went into a dialog, for all that is known."""
+    rig = going_on
+    rig.core.takes = False
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY)
+    assert len(rig.core.sent) == 1
+    rig.clock.advance(int(TAKEN_WAIT_S * 1000) - 1)
+    assert messages(rig.left()) == {1: "sent"} and rig.core.told == [RESUMED_1]
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.settled == {1: "unsent (not-taken)"}
+    assert rig.core.told == [RESUMED_1, NOT_ASKED_1]
+
+
+def test_how_long_a_turn_may_take_to_begin_is_the_callers_to_say(going_on):
+    """The end-to-end check's, which has no half minute."""
+    going_on.core.takes = False
+    going_on.plan(going_on.owed(1))
+    one = Resumer(
+        going_on.core, going_on.clock.timeout_add, going_on.clock.source_remove,
+        lambda: NOW + going_on.clock.now / 1000, taken_wait_s=2,
+        on_thread=lambda work, landed: landed(work()),
+    )
+    one.start()
+    going_on.clock.advance(SETTLE + READY + 1999)
+    assert len(going_on.core.sent) == 1 and not one.over
+    going_on.clock.advance(1001)
+    assert one.over and going_on.settled == {1: "unsent (not-taken)"}
+
+
+def test_one_that_was_taken_and_is_over_by_the_next_look(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY + 1500)
+    rig.core.gone(100)
+    rig.clock.advance(600_000)
+    assert rig.settled == {1: "sent"}
+
+
+def test_a_service_that_dies_as_it_types_has_said_so_before(going_on):
+    """And the next one, over what it left on the disk, types nothing."""
+    rig = going_on
+
+    def dies():
+        raise RuntimeError("gone")
+
+    rig.core.on_send = dies
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY)
+    left = on_disk(rig.core)["interruptions"][APP]
+    assert messages(left) == {1: "sent"} and len(rig.core.sent) == 1
+    rig.resumer.stop()
+    rig.core.told.clear()
+    rig.core.on_send = None
+    rig.core.gone(100)
+    rig.core.spawn(sid(1))  # the keeper had it: its record says nothing of what was typed
+    rig.start()
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.settled == {1: "sent"}
+    assert rig.core.told == [RESUMED_1, ASKED_1] and rig.left() is None
+
+
+def test_with_sent_not_on_the_disk_nothing_is_typed(going_on, monkeypatch):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    keep = rig.state.set_interruption
+
+    def full(app_id, plan):
+        keep(app_id, plan)  # in memory, as the state has it when its save raises
+        if plan and "sent" in messages(plan).values():
+            raise OSError("disk full")
+
+    monkeypatch.setattr(rig.state, "set_interruption", full)
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (unsaved)"}
+    assert rig.core.told == [RESUMED_1, NOT_ASKED_1]
+
+
+def test_a_clients_pty_in_place_of_ours_is_looked_at_from_the_start(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY - MESSAGE_POLL_MS)
+    rig.core.up_after = 0
+    theirs = rig.core.spawn(sid(1))
+    rig.core.gone(100)
+    rig.clock.advance(MESSAGE_POLL_MS * (READY_POLLS - 1))
+    assert rig.core.sent == []
+    rig.clock.advance(MESSAGE_POLL_MS)
+    assert len(rig.core.sent) == 1 and rig.core.sessions[theirs].session.touched
+
+
+@pytest.mark.parametrize("setting", ["reopen", "off"])
+def test_the_setting_changed_meanwhile(going_on, setting):
+    """One that is typed already is still looked at; the others are in no row."""
+    rig = going_on
+    rig.core.takes = False
+    rig.run_until = SETTLE + STAGGER + 1000
+    rig.plan(rig.owed(1, 1), rig.owed(2, 2))
+    rig.start()
+    rig.clock.advance(rig.run_until)
+    assert messages(rig.left()) == {1: "sent", 2: "due"}
+    rig.state.set_setting(crashresume.SETTING, setting)
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1
+    assert rig.settled == {1: "unsent (not-taken)", 2: "unsent (setting)"}
+    assert rig.core.told[1:] == [NOT_ASKED_1]
+
+
+def test_the_first_is_not_kept_waiting_for_the_last(going_on):
+    rig = going_on
+    rig.run(*(rig.owed(n, n) for n in range(1, 6)))
+    assert rig.core.order() == [sid(n) for n in range(1, 6)] == [who for _at, who, _text in rig.core.sent]
+    launches = [at for at, _who in rig.core.asked]
+    waits = [at - begun for (at, _w, _t), begun in zip(rig.core.sent, launches, strict=True)]
+    assert all(READY <= wait * 1000 <= READY + MESSAGE_POLL_MS for wait in waits)
+    assert rig.core.sent[0][0] < launches[1]
+    [_resumed, asked] = rig.core.told
+    assert asked == ("Asked to go on where they left off (5): task 1, task 2, task 3, …", False)
+
+
+def test_the_plan_stays_until_the_last_message_is_settled(going_on):
+    rig = going_on
+    rig.plan(rig.owed(1), 2)
+    rig.start()
+    rig.clock.advance(SETTLE + 100)
+    rig.session(1).box = False
+    rig.clock.advance(60_000)
+    assert rig.outcomes() == {1: "resumed", 2: "resumed"} and len(rig.core.told) == 1  # the launches are over
+    left = on_disk(rig.core)["interruptions"][APP]
+    assert left["told"] and not left["told_messages"] and messages(left) == {1: "due"}
+    assert not rig.resumer.over
+    rig.session(1).box = True
+    rig.clock.advance(60_000)
+    assert rig.resumer.over and rig.left() is None and rig.core.told[1:] == [ASKED_1]
+
+
+def test_a_message_settled_before_the_launch_is_over_takes_no_plan_away(going_on):
+    """The last session's: nothing is pending, and nobody was told yet."""
+    rig = going_on
+    rig.core.up_after = 20.0
+    launched(rig, rig.owed(1))
+    rig.session(1).touched = True
+    rig.clock.advance(MESSAGE_POLL_MS)
+    assert messages(rig.left()) == {1: "unsent (somebody)"} and rig.core.told == []
+    rig.clock.advance(60_000)
+    assert rig.core.told == [RESUMED_1, NOT_ASKED_1] and rig.left() is None
+
+
+def test_the_rows_on_the_messages_are_marked_before_the_plan_goes(going_on, monkeypatch):
+    rig = going_on
+    kept = []
+    real = rig.state.set_interruption
+    monkeypatch.setattr(
+        rig.state, "set_interruption",
+        lambda app_id, plan: (
+            kept.append((plan and plan["told_messages"], len(rig.core.told))), real(app_id, plan)
+        ),
+    )
+    rig.run(rig.owed(1))
+    assert kept[-2:] == [(True, 2), (None, 2)]
+
+
+def test_rows_on_messages_that_were_posted_are_not_posted_again(going_on):
+    done = {"session": sid(1), "state": "resumed", "message": "sent"}
+    going_on.run(done, told=True, told_messages=True)
+    assert going_on.core.told == [] and going_on.left() is None
+    going_on.run(done, told=True)
+    assert going_on.core.told == [ASKED_1]
+
+
+def test_nobody_is_named_that_was_put_away_since(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY)
+    rig.state.set_archived(sid(1), True)
+    rig.clock.advance(600_000)
+    assert rig.settled == {1: "sent"} and rig.core.told == [] and rig.left() is None
+
+
+@pytest.mark.parametrize("age", [60, 2 * crashresume.PLAN_STALE_S])
+def test_what_an_earlier_start_owed_is_never_sent(going_on, age):
+    """Nor is what it sent looked at. What it did not get to is this start's."""
+    rig = going_on
+    for n in (1, 2, 3):
+        rig.core.spawn(sid(n))
+    before = [
+        {**rig.owed(1), "state": "resumed", "message": "due"},
+        {**rig.owed(2), "state": "running", "message": "due"},
+        {**rig.owed(3), "state": "resumed", "message": "sent"},
+    ]
+    rig.plan(*before, rig.owed(4), found=NOW - age, told=True)
+    rig.start()
+    rig.clock.advance(SETTLE)
+    if age == 60:
+        assert messages(on_disk(rig.core)["interruptions"][APP]) == {
+            1: "unsent (restarted)", 2: "unsent (restarted)", 3: "sent", 4: "due",
+        }
+    rig.clock.advance(600_000)
+    fresh = {4: "sent"} if age == 60 else {}
+    assert [who for _at, who, _text in rig.core.sent] == ([sid(4)] if age == 60 else [])
+    assert rig.settled == {1: "unsent (restarted)", 2: "unsent (restarted)", 3: "sent", **fresh}
+    names = "(2): task 4, task 3" if age == 60 else "(1): task 3"
+    assert rig.core.told == [
+        (f"Asked to go on where they left off {names}", False),
+        ("Resumed, but not asked to go on (2): task 1, task 2", False),
+    ]
+
+
+def test_an_entry_with_a_word_on_its_message_gets_no_other(going_on):
+    """However it came to be pending again: the file is foreign."""
+    going_on.run(going_on.owed(1, message="sent"))
+    assert going_on.outcomes() == {1: "resumed"} and going_on.core.sent == []
+
+
+def test_a_message_that_cannot_be_seen_to_costs_itself_alone(going_on, caplog):
+    rig = going_on
+    rig.plan(rig.owed(1, 1), rig.owed(2, 2))
+    rig.start()
+    rig.clock.advance(SETTLE)
+    rig.session(1).takes_prompt = lambda: 1 / 0
+    rig.clock.advance(600_000)
+    assert [who for _at, who, _text in rig.core.sent] == [sid(2)]
+    assert rig.settled == {1: "unsent (not-ready)", 2: "sent"} and "could not be seen to" in caplog.text
+
+
+def test_launches_that_fail_as_a_whole_leave_the_messages_open(going_on, monkeypatch):
+    rig = going_on
+    launched(rig, rig.owed(1), 2)
+    monkeypatch.setattr(rig.state, "get_auto_resumed", lambda: 1 / 0)
+    rig.clock.advance(600_000)
+    assert rig.outcomes() == {1: "resumed", 2: "failed (refused)"} and len(rig.core.sent) == 1
+    assert rig.settled == {1: "sent"} and rig.left() is None
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_stop_leaves_the_message_as_it_is_and_types_nothing_more(going_on, sent):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    rig.clock.advance(READY if sent else READY - MESSAGE_POLL_MS)
+    rig.resumer.stop()
+    rig.resumer.stop()
+    rig.clock.sources = {k: v for k, v in rig.clock.sources.items() if v[1] == 1000}  # the CLI's own
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == sent
+    assert messages(on_disk(rig.core)["interruptions"][APP]) == {1: "sent" if sent else "due"}
+
+
+# -- what was written since ---------------------------------------------------------------
+
+@pytest.fixture
+def grows(going_on, grow):
+    going_on.grow = grow
+    return going_on
+
+
+def test_one_whose_transcript_did_not_grow_is_sent_with_nothing_read(grows):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.hold = True
+    rig.clock.advance(READY)
+    assert len(rig.core.sent) == 1 and rig.later == []
+
+
+def test_what_the_cli_writes_at_a_resume_keeps_nothing_back(grows):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.grow(NOTE, {"type": "queue-operation"}, "{torn", {**PROMPT, "isSidechain": True})
+    rig.clock.advance(READY)
+    assert len(rig.core.sent) == 1
+
+
+@pytest.mark.parametrize("whose", ["ours", "a client's"])
+def test_the_last_words_of_a_dying_cli_keep_nothing_back(grows, whose):
+    rig = grows
+    rig.plan(rig.owed(1))
+    rig.grow(*DYING)
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    if whose == "a client's":
+        rig.core.spawn(sid(1))
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.settled == {1: "sent"}
+
+
+@pytest.mark.parametrize("record", [
+    PROMPT, {"type": "assistant"}, {"type": "user", "isMeta": True},
+    {**NOTE, "turnOrigin": "task_notification"}, "x" * (crashresume.TAIL_MAX + 1),
+], ids=["prompt", "assistant", "meta", "note-with-a-turn", "too-much"])
+def test_never_behind_what_a_person_did_on_a_pty_that_is_gone(grows, record):
+    """They opened it before its turn, talked to it, and closed and opened it again."""
+    rig = grows
+    rig.plan(rig.owed(1))
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    rig.core.spawn(sid(1))
+    rig.grow(NOTE, record, NOTE)
+    rig.clock.advance(600_000)
+    assert rig.outcomes() == {1: "running"} and rig.core.sent == []
+    assert rig.settled == {1: "unsent (somebody)"} and rig.core.told == [NOT_ASKED_1]
+    assert rig.state.get_auto_resumed() == {}
+
+
+def test_a_transcript_that_cannot_be_looked_at(grows, tmp_path):
+    rig = grows
+    launched(rig, rig.owed(1))
+    (tmp_path / f"{sid(1)}.jsonl").unlink()
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (somebody)"}
+
+
+def test_one_that_grows_while_it_is_read_is_waited_for_anew(grows):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.grow(NOTE)
+    rig.hold = True
+    rig.clock.advance(READY + 5000)
+    [land] = rig.later  # one reading at a time
+    land(lambda: rig.grow({"type": "system"}))
+    assert rig.core.sent == []
+    rig.hold = False
+    rig.clock.advance(MESSAGE_POLL_MS * (READY_POLLS - 1))
+    assert rig.core.sent == []
+    rig.clock.advance(MESSAGE_POLL_MS)
+    assert len(rig.core.sent) == 1
+
+
+@pytest.mark.parametrize("became, said", [
+    ("touched", "somebody"), ("turn_seen", "somebody"), ("closing", "somebody"), ("over", "ended"),
+    ("off", "setting"),
+])
+def test_what_became_true_during_the_reading_wins(grows, became, said):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.grow(NOTE)
+    rig.hold = True
+    rig.clock.advance(READY)
+    [land] = rig.later
+    if became == "over":
+        rig.session(1).running = False
+    elif became == "off":
+        rig.state.set_setting(crashresume.SETTING, "off")
+    else:
+        setattr(rig.session(1), became, True)
+    land()
+    assert rig.core.sent == [] and messages(rig.left()) == {1: f"unsent ({said})"}
+    rig.clock.advance(600_000)
+    assert rig.left() is None
+
+
+def test_a_box_taken_and_free_again_during_the_reading_waits_its_two_seconds(grows):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.grow(NOTE)
+    rig.hold = True
+    rig.clock.advance(READY)
+    [land] = rig.later
+    rig.session(1).box = False
+    rig.clock.advance(MESSAGE_POLL_MS)
+    rig.session(1).box = True
+    rig.clock.advance(MESSAGE_POLL_MS * (READY_POLLS - 1))
+    land()
+    assert rig.core.sent == []
+
+
+def test_a_reading_that_never_lands_ends_with_the_wait(grows):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.grow(NOTE)
+    rig.hold = True
+    rig.clock.advance(600_000)
+    assert rig.settled == {1: "unsent (not-ready)"} and rig.resumer.over
+    [land] = rig.later
+    land()
+    assert rig.core.sent == []
+
+
+def test_a_reading_that_lands_after_the_stop_types_nothing(grows):
+    rig = grows
+    launched(rig, rig.owed(1))
+    rig.grow(NOTE)
+    rig.hold = True
+    rig.clock.advance(READY)
+    rig.resumer.stop()
+    [land] = rig.later
+    land()
+    assert rig.core.sent == [] and messages(on_disk(rig.core)["interruptions"][APP]) == {1: "due"}
+
+
+# -- the loop guard on a message ----------------------------------------------------------
+
+
+def opened(rig, *entries):
+    """The first of *entries* is somebody's by the time the plan is settled."""
+    rig.plan(*entries)
+    rig.start(found_now=True)
+    rig.clock.advance(SETTLE - 1)
+    rig.core.spawn(sid(1))
+    rig.clock.advance(1)
+
+
+def test_a_message_to_a_session_somebody_started_is_stamped_first(going_on, monkeypatch):
+    rig = going_on
+    stamped = []
+    monkeypatch.setattr(rig.core, "on_send", lambda: stamped.append(on_disk(rig.core)["auto_resumed"]))
+    keep = rig.state.set_interruption
+    order = []
+
+    def saving(app_id, plan):
+        if plan and "sent" in messages(plan).values():
+            order.append(on_disk(rig.core)["auto_resumed"])
+        keep(app_id, plan)
+
+    monkeypatch.setattr(rig.state, "set_interruption", saving)
+    opened(rig, rig.owed(1))
+    assert messages(rig.left()) == {1: "due"} and rig.state.get_auto_resumed() == {}
+    rig.clock.advance(60_000)
+    at = NOW + rig.core.sent[0][0]
+    assert stamped == [{sid(1): at}] and order[0] == {sid(1): at}
+    # It goes down again: whoever opens it, nothing is said to it a second time.
+    rig.core.gone(100)
+    rig.core.told.clear()
+    opened(rig, rig.owed(1))
+    assert rig.settled == {1: "unsent (held)"} and rig.left() is None
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.state.get_auto_resumed() == {sid(1): at}
+    [(text, always)] = rig.core.told
+    assert always and text == (
+        "Sessions interrupted again soon after Collins acted on them, and not asked to go on (1): task 1"
+    )
+    # And with nobody to open it, it is left stopped.
+    rig.core.sessions.clear()
+    rig.run(rig.owed(1))
+    assert rig.outcomes() == {1: "held"}
+
+
+@pytest.mark.parametrize("stamped", [True, False])
+def test_one_that_runs_already_when_a_plan_is_taken_up_is_owed_nothing(going_on, stamped):
+    """The last service launched it right before it died, or somebody opened it
+    under that one: nobody watched since. It went down once, so nothing is held.
+    One that was idle is owed nothing to begin with."""
+    rig = going_on
+    if stamped:
+        rig.state.set_auto_resumed({sid(1): NOW - 60})
+    for n in (1, 3):
+        rig.core.spawn(sid(n))
+    idle = {"session": sid(3), "state": "pending", "size": rig.wrote(3, 5)}
+    rig.run(rig.owed(1), 2, idle)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (restarted)"}
+    resumed_2 = ("Sessions resumed after the machine went down unexpectedly (1): task 2", False)
+    assert rig.core.told == [resumed_2, NOT_ASKED_1]
+
+
+def test_one_that_was_idle_is_not_said_to_be_held(going_on):
+    going_on.state.set_auto_resumed({sid(1): NOW - 600})
+    opened(going_on, {"session": sid(1), "state": "pending", "size": going_on.wrote(1, 5)})
+    going_on.clock.advance(60_000)
+    assert going_on.settled == {} and going_on.core.told == [] and going_on.left() is None
+
+
+@pytest.mark.parametrize("fails", ["the stamp", "sent"])
+def test_a_stamp_or_a_sent_that_is_not_saved_types_nothing(going_on, monkeypatch, fails):
+    rig = going_on
+    opened(rig, rig.owed(1))
+    stamp, keep = rig.state.set_auto_resumed, rig.state.set_interruption
+
+    def no_stamp(stamps):
+        stamp(stamps)
+        if stamps and fails == "the stamp":
+            raise OSError("disk full")
+
+    def no_sent(app_id, plan):
+        keep(app_id, plan)
+        if plan and "sent" in messages(plan).values() and fails == "sent":
+            raise OSError("disk full")
+
+    monkeypatch.setattr(rig.state, "set_auto_resumed", no_stamp)
+    monkeypatch.setattr(rig.state, "set_interruption", no_sent)
+    rig.clock.advance(600_000)
+    assert rig.core.sent == [] and rig.settled == {1: "unsent (unsaved)"}
+    assert rig.state.get_auto_resumed() == {} and rig.core.told == [NOT_ASKED_1]
+
+
+def test_a_launch_is_stamped_once(going_on):
+    rig = going_on
+    launched(rig, rig.owed(1))
+    before = rig.state.get_auto_resumed()
+    rig.clock.advance(600_000)
+    assert len(rig.core.sent) == 1 and rig.state.get_auto_resumed() == before
 
 
 # -- the stop ----------------------------------------------------------------------------------------------

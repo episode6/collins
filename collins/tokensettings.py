@@ -53,10 +53,10 @@ from .state import AppState  # noqa: E402
 TITLE = N_("Token use")
 DESCRIPTION = N_(
     "Each of these runs Claude on your behalf, against your subscription's "
-    "usage limits, without a prompt from you. Every run is a headless "
-    "claude -p from a scratch directory, carrying none of your skills, MCP "
-    "servers, or the CLI's tools, so it never appears as a session and "
-    "costs little more than its prompt."
+    "usage limits, without a prompt from you. Except for Continue below, every "
+    "run is a headless claude -p from a scratch directory, carrying none of "
+    "your skills, MCP servers, or the CLI's tools, so it never appears as a "
+    "session and costs little more than its prompt."
 )
 SEARCH_TERMS = ("token", "tokens", "quota", "usage", "cost")
 
@@ -374,9 +374,10 @@ class ModelRows:
 # Sonnet)", the longest of the labels the pickers show by default (see the
 # helper below).
 _VALUE_MIN_PX = 160
+_RESUME_VALUE_MIN_PX = 80  # "Continue"
 
 
-def _keep_value_readable(row: Adw.ComboRow) -> None:
+def _keep_value_readable(row: Adw.ComboRow, min_px: int = _VALUE_MIN_PX) -> None:
     """Keep a picker's value ("Default (latest Haiku)") from ellipsizing
     beside its long subtitle.
 
@@ -395,7 +396,7 @@ def _keep_value_readable(row: Adw.ComboRow) -> None:
     while stack:
         widget = stack.pop()
         if isinstance(widget, Gtk.ListView) and widget.has_css_class("inline"):
-            widget.set_size_request(_VALUE_MIN_PX, -1)
+            widget.set_size_request(min_px, -1)
             return
         sibling = widget.get_next_sibling()
         if sibling is not None:
@@ -405,11 +406,15 @@ def _keep_value_readable(row: Adw.ComboRow) -> None:
             stack.append(first)
 
 
-# What the *Resume interrupted sessions* row offers, by the setting's value. A
-# stored "continue" resumes and tells nobody anything yet, so it is shown as
-# "reopen", and stays stored until the row is changed.
-RESUME_CHOICES = ((crashresume.OFF, N_("Off")), (crashresume.REOPEN, N_("Reopen")))
-RESUME_SUBTITLE = N_("After a crash or restart of the service's machine.")
+# What the *Resume interrupted sessions* row offers, by the setting's value.
+# Its subtitle is the disclosure of what `continue` spends.
+RESUME_CHOICES = (
+    (crashresume.OFF, N_("Off")), (crashresume.REOPEN, N_("Reopen")), (crashresume.CONTINUE, N_("Continue")),
+)
+RESUME_SUBTITLE = N_(
+    "After a crash or restart of the service's machine. Continue also tells sessions that were "
+    "working to go on, which spends tokens with nobody watching."
+)
 # When that is, for a service that does not start with its machine: by
 # `service.status`'s `autostart`. Nothing is said where it does, or can't tell.
 RESUME_STARTS = {
@@ -435,8 +440,11 @@ def _resume_row(state: AppState, on_change: Callable[[], None]) -> Adw.ComboRow:
         # Asked rather than kept from the connect: the service looks as it starts.
         link.send({"t": "service.status"}, weakly.fn(row, _say_when_resumed), lambda _refusal: None)
     row.set_model(Gtk.StringList.new([_(label) for _value, label in RESUME_CHOICES]))
-    off = state.get_setting(crashresume.SETTING) == crashresume.OFF
-    row.set_selected(0 if off else 1)
+    values = [value for value, _label in RESUME_CHOICES]
+    value = state.get_setting(crashresume.SETTING)
+    # The word is the service's, and a service need not be this build's.
+    row.set_selected(values.index(value if value in values else crashresume.REOPEN))
+    _keep_value_readable(row, _RESUME_VALUE_MIN_PX)
 
     def on_selected(row: Adw.ComboRow, _pspec) -> None:
         # Read by the service at its next start, and by one resuming now.

@@ -238,7 +238,8 @@ is left to adopt. The service that starts next finds which sessions' agents
 were running and resumes them itself, with no window needed. It writes down which
 those are before anything else, waits until it has read the session list, and
 then runs `claude --resume` for one session after the other, 20 at most: the
-next starts once the last one's agent is up. It types nothing into them.
+next starts once the last one's agent is up. It types nothing into them, unless you
+[ask for that](#telling-them-to-go-on).
 
 - **Which.** Those whose agent ran when the machine went down, or that a service
   with no keeper ended as it was shut down. Not one you had closed, archived
@@ -246,7 +247,8 @@ next starts once the last one's agent is up. It types nothing into them.
 - **How.** As resuming it from the sidebar does: its sandbox, its worktree and its
   variables are there again, a permission mode it was started with is not. If a
   window opens the session first, that one is left alone, also while its agent is
-  still starting.
+  still starting; and one you resumed and closed again before its turn came stays
+  closed.
 - **Once in three hours.** A session that was resumed this way and goes down
   again within three hours is left stopped: it may be what takes the machine
   down. Open it by hand.
@@ -258,17 +260,41 @@ next starts once the last one's agent is up. It types nothing into them.
   Quit*, or stopping both units on a machine that stays up brings nothing back.
 
 **Resume interrupted sessions** (Preferences → *Token use*) is *Reopen*, the
-default, or *Off*, which leaves them all stopped.
+default, *Off*, which leaves them all stopped, or *Continue*.
+
+#### Telling them to go on
+
+With *Continue*, the sessions that were in the middle of a turn are resumed and then
+sent one message, which starts a turn: **it spends tokens with nobody watching**, on
+the session's own model. It says that the session was interrupted and when, that
+whatever ran in the background is gone, to look at the real state before repeating
+anything, and to pick up where it left off. It says in its first line that Collins
+typed it. It puts no limit on what the agent does next; permission prompts stop it as
+they always do, the session being resumed with your default permission mode.
+
+- **Only those at work.** Not one that had finished its turn, nor one that ended over
+  a day ago. A session you opened yourself after the crash is told too, if you have
+  not said anything to it.
+- **Once, and never behind you.** Anything typed into the session, by you or another
+  client, any turn it has had since, or closing it, and the message is not sent.
+  Having it open in a window is fine; a click into its terminal counts as you.
+- **Not in a loop.** At most once in three hours for a session, a resume by itself
+  counted.
+- **Only into an empty prompt.** A session that shows a dialog for three minutes is
+  left alone. If the message starts no turn within half a minute, it is not typed
+  again, and you are told that the session was not asked. The same goes for a service
+  that restarts in between: the next one sends nothing the last one still had to.
 
 **Collins tells you what became of them**, in the
 [notification history](./features#knowing-what-s-happening): how many were resumed, stopped
 (with *Off*), left stopped because they went down again, or not resumed for some
-other reason, with the names of the first three. One you opened, archived or
+other reason, with the names of the first three; and, with *Continue*, which were asked
+to go on and which were not. One you opened, archived or
 deleted yourself by then is not among them. The next window announces it, once.
 With no window attached it goes to the
 [notification command](./features#knowing-what-s-happening) too, as kind `interrupted`; the
-sessions left stopped because they went down again go there even when one is, since
-something keeps ending them. The service's log says what became of each
+sessions left stopped, or not asked to go on, because they went down again go there
+even when one is, since something keeps ending them. The service's log says what became of each
 (`journalctl --user -u collins-service.service`).
 
 **To have them back without a window**, the service has to start with the machine.
@@ -361,7 +387,7 @@ or `collins-service --install-server-units` again.
 | --- | --- |
 | The API socket | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` (0600, directory 0700) |
 | Single-instance lock | `service.lock` beside it, held for the service's life |
-| What a crash is told by | `service_runs`, `interruptions` and `auto_resumed` in `state.json`: the last run of the service, the sessions an interruption took, and when each was last resumed by itself |
+| What a crash is told by | `service_runs`, `interruptions` and `auto_resumed` in `state.json`: the last run of the service, the sessions an interruption took, and when each was last resumed, or told to go on, by itself |
 | The keeper's socket, pid and lock | `keeper.sock`, `keeper.pid` and `keeper.lock` beside it |
 | Each terminal's saved screen | `~/.local/state/collins/pty/<app id>/<pty id>.model`, written every few seconds and at a stop, read by the next service, removed when the terminal ends |
 | The local proof | `local-proof` beside it: 32 random bytes, 0600, minted at each start |
@@ -408,7 +434,7 @@ units:        /home/you/.local/share/systemd/user/collins-service.service
 `start at boot:` says when the service starts by itself: *yes*, with the machine;
 *at login*, its unit being enabled and lingering off; *no*, only with the first
 window, with the commands that change it; or *unknown*, and why. `resume:` is the
-*Resume interrupted sessions* setting (`off`, `reopen`), which is what makes the
+*Resume interrupted sessions* setting (`off`, `reopen`, `continue`), which is what makes the
 other matter: sessions come back when the service does
 ([After a crash or a reboot](#after-a-crash-or-a-reboot)). Neither makes `--check`
 exit 1.

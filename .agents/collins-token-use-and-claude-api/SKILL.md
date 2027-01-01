@@ -148,8 +148,8 @@ run `claude` yourself.
 Every switch for a token-spending feature is built once in
 `tokensettings.py` (`build_token_rows`: Session title model, Icon generation
 model, Auto-renew the Claude login, Resume interrupted sessions, whose subtitle
-says when the service starts if not with its machine (`service.status`'s
-`autostart`), Model list; `build_mcp_rows`: one switch
+discloses what *Continue* spends and says when the service starts if not with its
+machine (`service.status`'s `autostart`), Model list; `build_mcp_rows`: one switch
 per session tool) and shown in two places from the same builder: Preferences'
 **Token use** group directly under General (order pinned by
 `prefslayout.TOKEN_USE_ROWS`) and the first-launch **Before you start**
@@ -186,6 +186,17 @@ on every self-update) and a versioned path is refused (accepted with a warning
 only inside nvm/asdf trees); `apply` **appends** its directory to PATH — the
 service's, at start (`apply_saved`) and whenever a client writes
 `claude_cli_path` (`_req_state_set`; cleared, the entry comes off).
+
+## The message to interrupted sessions
+
+*Resume interrupted sessions* at *Continue* (`continue`, off by default: *Reopen*
+is) is the only path that submits a prompt to a session with nobody asking: after a
+crash or a reboot the service types `crashresume.message` into the sessions that were
+at work, and the turn that follows runs in the session itself, on its model and with
+its tools, not through `headless_argv`. Once per session, never within three hours of
+the last time Collins acted on it, never behind anything a person did
+(`service/resumer.py`; the rules are in `collins-terminal-tab`). The row's subtitle is
+the disclosure, and the text is reviewed: `tests/test_crashresume.py` pins it whole.
 
 ## Footguns
 

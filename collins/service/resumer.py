@@ -6,7 +6,8 @@ state (`collins/crashresume.py` has the plan and its words). Once the service is
 up, `ServiceCore.start_resume` has a `Resumer` work through it
 (``~/specs/collins/resume-after-crash.md`` §3.7): each session is resumed as a
 person resumes it from the sidebar or a phone, by the same request down the same
-road (`ServiceCore.resume_request`, `ServiceCore.ask`), and nothing is typed.
+road (`ServiceCore.resume_request`, `ServiceCore.ask`), and nothing is typed. With the
+setting at `continue` the ones that were at work are then told to go on.
 
 **It starts processes with nobody watching**, from a record that may be old, beside
 clients doing the same. So:
@@ -23,6 +24,9 @@ clients doing the same. So:
 - **A session with a live pty is not asked for**, whatever runs in it. The service
   takes a pty with no CLI in front for a shell an agent left and closes it for the
   next `spawn`, and a window's launch still on its way looks the same.
+- **Nor is one that somebody resumed since and ended**, by what its transcript
+  gained (`crashresume.added`). Growth alone is not that: a CLI that was still
+  dying when the size was taken wrote its last lines after it.
 - A client may come second, and then it replaces our pty if the CLI is not up yet.
   So no `SessionRecord` is held: each look finds the session's live one again by
   its id.
@@ -31,12 +35,30 @@ clients doing the same. So:
 notification history for each thing that became of the sessions, which also runs
 the `notify_command` when no window is there, and always for the ones the loop guard
 left stopped (`ServiceCore._interrupted_notify`). Not of a session the person has
-dealt with: one opened by a client first (`running`), or archived or gone by the time
-the row is made. One that turns out to have no sandbox after that is told of by itself.
+dealt with: one opened by a client first (`running`, `opened`), or archived or gone
+by the time the row is made. One that turns out to have no sandbox after that is told
+of by itself.
 
-The plan stays in the state, saved after every step, until that is done. A service
-that stops or dies meanwhile leaves it to the next one, which goes on with what is
-still `pending`.
+**The message** (§3.8, `crashresume.message`) is the one prompt Collins submits with
+nobody asking, and it spends the person's tokens. A session is owed one (`due`) as it
+turns out to run again, whoever started it, when its transcript says that it was at
+work less than a day ago. Each is delivered on a timer of its own beside the launches,
+into a box that has been free for two seconds, or not at all (`unsent`):
+
+- **Never twice.** `sent` is on the disk before the first key, and an entry that has
+  a word on its message gets no other. A start sends nothing that an earlier one owed:
+  the session has run on since, and nothing left says what was typed into it.
+- **Never behind a person.** Input from anybody, a turn, or a close under way ends
+  it, and so does a transcript that says somebody had the session since it went down
+  (`crashresume.added`): a pty's record knows only its own time.
+- **Not into a loop.** A message is stamped as a launch is, so a session that a client
+  opened is not told to go on twice in three hours.
+- One that starts no turn in 30 s is said not to have been asked: it may have gone
+  into a dialog. It is not typed again.
+
+The plan stays in the state, saved after every step, until the last message is settled
+too and the person told of those. A service that stops or dies meanwhile leaves it to
+the next one, which goes on with what is still `pending`.
 
 GLib's timers and the thread are injected (`tests/test_resumer.py` has fakes).
 Nothing here can stop the service, a spawn or the stop sequence: what goes wrong is
@@ -46,6 +68,7 @@ logged, and costs one entry.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import Counter
@@ -53,7 +76,20 @@ from collections.abc import Callable
 
 from .. import crashresume
 from ..api.protocol import ALREADY_RUNNING_MSGID
-from ..crashresume import CRASH, FAILED, HELD, KILLED, PENDING, REBOOT, RESUMED, RUNNING, SKIPPED
+from ..crashresume import (
+    CRASH,
+    DUE,
+    FAILED,
+    HELD,
+    KILLED,
+    PENDING,
+    REBOOT,
+    RESUMED,
+    RUNNING,
+    SENT,
+    SKIPPED,
+    UNSENT,
+)
 from ..i18n import N_
 
 log = logging.getLogger(__name__)
@@ -64,6 +100,10 @@ LAUNCH_WAIT_S = 30.0  # how long the next launch waits for this one's CLI
 STAGGER_S = 3.0  # from one launch to the next, at the least
 RESUME_MAX = 20  # sessions of one plan, whichever start began it
 POLL_MS = 200
+MESSAGE_POLL_MS = 500  # the messages' own timer
+READY_POLLS = 4  # how many looks in a row find the box free before it is typed into
+MESSAGE_HOLD_S = 180.0  # how long a message waits for that
+TAKEN_WAIT_S = 30.0  # how long a turn may take to begin once it is typed
 
 # What the person is told (`_tell`), by the kind of the interruption where that
 # matters. No plurals: po/generate.py has none, so each counts in brackets.
@@ -81,6 +121,11 @@ HELD_MSGID = N_(
     "Sessions stopped again soon after an automatic resume, and left stopped ({n}): {names}"
 )
 NOT_RESUMED_MSGID = N_("Not resumed automatically ({n}): {names}")
+ASKED_MSGID = N_("Asked to go on where they left off ({n}): {names}")
+NOT_ASKED_MSGID = N_("Resumed, but not asked to go on ({n}): {names}")
+NOT_ASKED_AGAIN_MSGID = N_(
+    "Sessions interrupted again soon after Collins acted on them, and not asked to go on ({n}): {names}"
+)
 # Why a session was skipped, of the reasons that `NOT_RESUMED_MSGID` is said for.
 NOT_RESUMED_WHYS = ("agent", "cap", "stale")
 NAMES_MAX = 3
@@ -104,6 +149,19 @@ def _on_thread(work: Callable[[], object], landed: Callable[[object], None]) -> 
     threading.Thread(target=run, name="collins-resumer", daemon=True).start()
 
 
+class _Message:
+    """One entry's message while it is open: `due`, or `sent` with no turn seen yet."""
+
+    __slots__ = ("entry", "waited", "free", "pty", "reading")
+
+    def __init__(self, entry: dict) -> None:
+        self.entry = entry
+        self.waited = 0  # ms, since it was owed; then since it was typed
+        self.free = 0  # looks in a row that found the box free
+        self.pty: int | None = None  # the pty they were at
+        self.reading = False  # what its transcript gained is being read
+
+
 class Resumer:
     """One plan, worked through once. *core* is the `ServiceCore`; *found_now*
     whether this start made the plan, which is then not too old however the
@@ -122,6 +180,7 @@ class Resumer:
         on_thread: Callable[[Callable, Callable], object] = _on_thread,
         settle_s: float = SETTLE_S,
         stagger_s: float = STAGGER_S,
+        taken_wait_s: float = TAKEN_WAIT_S,
     ) -> None:
         if timeout_add is None or source_remove is None:
             from gi.repository import GLib
@@ -136,10 +195,16 @@ class Resumer:
         self._on_thread = on_thread
         self._settle_ms = int(settle_s * 1000)
         self._stagger_ms = int(stagger_s * 1000)
+        self._taken_wait_ms = int(taken_wait_s * 1000)
         self._plan: dict = {}
-        self._source = 0  # the one timer there is at a time
+        self._source = 0  # the launches' timer, one at a time
+        self._delivery = 0  # the messages'
+        self._messages: list[_Message] = []  # those still open
+        self._found_running: set[str] = set()  # sessions somebody had before anything was launched
+        self._launched = False  # nothing is `pending` any more, and the person was told
         self._handler = 0  # the store's `refreshed`, until its first scan is in
         self._facts: dict[str, crashresume.TranscriptFacts] | None = None
+        self._added: dict[str, crashresume.Added] = {}  # what each had gained by then
         self._over = False
         self._stopped = False
 
@@ -164,6 +229,9 @@ class Resumer:
         in the state as it is."""
         self._over = self._stopped = True
         self._cancel()
+        source, self._delivery = self._delivery, 0
+        if source:
+            self._source_remove(source)
         self._forget_store()
 
     @property
@@ -198,8 +266,8 @@ class Resumer:
             self._source_remove(source)
 
     def _run(self, step: Callable[[], None]) -> None:
-        """One step. One that fails as a whole ends the plan: what is still
-        `pending` is not known to be startable."""
+        """One step. One that fails as a whole ends the launches: what is still
+        `pending` is not known to be startable. A message that is open goes on."""
         if self._over:
             return
         try:
@@ -233,7 +301,9 @@ class Resumer:
         return self._core._get_setting(crashresume.SETTING)
 
     def _finish(self) -> None:
-        self._over = True
+        """Nothing is `pending` any more: the person is told. The plan goes once
+        no message is open either."""
+        self._launched = True
         self._cancel()
         entries = self._plan["entries"]
         for entry in entries:
@@ -247,6 +317,21 @@ class Resumer:
             except Exception:
                 log.exception("the person could not be told of the interrupted sessions")
             self._plan["told"] = True
+            self._save()
+        self._end()
+
+    def _end(self) -> None:
+        """All of it is done, if it is: the person is told of the messages, and
+        the plan goes."""
+        if self._over or not self._launched or self._messages:
+            return
+        self._over = True
+        if not self._plan["told_messages"] and any(e.get("message") for e in self._plan["entries"]):
+            try:
+                self._tell_messages()
+            except Exception:
+                log.exception("the person could not be told of the messages")
+            self._plan["told_messages"] = True
             self._save()
         try:
             self._core.state.set_interruption(self._core.app_id, None)
@@ -279,6 +364,24 @@ class Resumer:
         self._say(HELD_MSGID, held, always=True)
         self._say(NOT_RESUMED_MSGID, left_out)
 
+    def _tell_messages(self) -> None:
+        """Who was asked to go on, and who runs again without having been: not one
+        whose message the person switched off, nor one that runs no more."""
+        asked, not_asked, held = [], [], []
+        for entry in self._plan["entries"]:
+            message, why = entry.get("message"), entry.get("message_why")
+            if message == SENT:
+                asked.append(entry)
+            elif message == UNSENT and why == "held":
+                held.append(entry)
+            elif why in ("setting", "ended") or entry["state"] not in (RESUMED, RUNNING):
+                continue
+            elif message == UNSENT:
+                not_asked.append(entry)
+        self._say(ASKED_MSGID, asked)
+        self._say(NOT_ASKED_MSGID, not_asked)
+        self._say(NOT_ASKED_AGAIN_MSGID, held, always=True)
+
     def _say(self, msgid: str, entries: list[dict], always: bool = False) -> None:
         """The row, of those of *entries* that are there still, if any is."""
         try:
@@ -303,7 +406,12 @@ class Resumer:
     def _settle(self) -> None:
         """The entries that nothing is started for, all at once; then the
         transcripts of the others are read. A session that is none to resume
-        any more is that whatever else is so: it is told of to nobody."""
+        any more is that whatever else is so, and so is one that somebody has:
+        neither is told of as stopped."""
+        if not self._found_now:
+            for entry in self._plan["entries"]:
+                if entry.get("message") == DUE:
+                    self._unsend(entry, "restarted")
         self._drop_those_gone()
         if self._too_old():
             self._leave(self._pending(), "stale")
@@ -312,7 +420,9 @@ class Resumer:
         else:
             self._hold_back()
         self._save()
-        if self._pending():
+        if self._too_old() or self._setting() != crashresume.CONTINUE:
+            self._found_running.clear()  # nothing is said to them
+        if self._pending() or self._found_running:
             self._read_transcripts()
         else:
             self._finish()
@@ -330,8 +440,8 @@ class Resumer:
             try:
                 if entry.get("unbound") and self._gone(entry):
                     never_sent.append(entry)  # launched, and nothing was ever said to it
-                else:
-                    self._put_away(entry)
+                elif not self._put_away(entry) and self._taken(entry):
+                    self._found_running.add(entry["session"])
             except Exception:
                 log.exception("session %s could not be looked at", entry["session"])
                 self._set(entry, FAILED, "refused")
@@ -384,34 +494,37 @@ class Resumer:
     # -- the order --------------------------------------------------------------------
 
     def _read_transcripts(self) -> None:
-        """What each session was doing, for the order they are launched in. A
-        reading that takes too long is not waited for: the plan's own order."""
+        """What each session was doing, for the order they are launched in and
+        for the message, and what its transcript gained since. A reading that
+        takes too long is not waited for: the plan's own order, and nobody is
+        told to go on."""
         asked = [
             (entry["session"], self._core.store.get_session(entry["session"]).jsonl_path, entry.get("size"))
-            for entry in self._pending()
+            for entry in self._plan["entries"]
+            if entry["state"] == PENDING or entry["session"] in self._found_running
         ]
         waiting = True
 
-        def work() -> dict:
-            facts = {}
+        def work() -> tuple[dict, dict]:
+            facts, added = {}, {}
             for session_id, path, size in asked:
                 if self._over or not waiting:
                     break
                 try:
-                    found = crashresume.transcript_facts(path, size)
+                    if (found := crashresume.transcript_facts(path, size)) is not None:
+                        facts[session_id] = found
+                    if (gained := crashresume.added(path, size)) is not None:
+                        added[session_id] = gained
                 except Exception:
                     log.exception("the transcript of session %s could not be read", session_id)
-                    found = None
-                if found is not None:
-                    facts[session_id] = found
-            return facts
+            return facts, added
 
-        def landed(facts) -> None:
+        def landed(read) -> None:
             nonlocal waiting
             if waiting and not self._over:
                 waiting = False
                 self._cancel()
-                self._facts = facts
+                self._facts, self._added = read
                 self._run(self._launch_in_order)
 
         def late() -> None:
@@ -425,7 +538,7 @@ class Resumer:
             self._on_thread(work, landed)
         except Exception:
             log.exception("the transcripts could not be read; resuming as listed")
-            landed({})
+            landed(({}, {}))
 
     def _launch_in_order(self) -> None:
         """Those that were at work first, then the newest; those nothing is known
@@ -438,7 +551,16 @@ class Resumer:
                 return 2, 0.0
             return 0 if known.working else 1, -(known.last_at or 0.0)
 
+        for entry in self._pending():
+            # One that runs is somebody's still, and settled as that at its turn.
+            if self._live(entry["session"]) is None and not self._gone(entry):
+                self._opened(entry)
         self._plan["entries"].sort(key=place)
+        stamps = self._core.state.get_auto_resumed()
+        for entry in self._plan["entries"]:
+            if entry["session"] in self._found_running:
+                self._owe(entry, stamps)
+        self._save()
         self._launch_next()
 
     # -- the launches -------------------------------------------------------------------
@@ -454,7 +576,8 @@ class Resumer:
             stamps = self._core.state.get_auto_resumed()
             asked = False
             try:
-                if not (self._put_away(entry) or self._taken(entry)) and self._stamp(entry, stamps):
+                spoken_for = self._put_away(entry) or self._taken(entry) or self._opened(entry)
+                if not spoken_for and self._stamp(entry, stamps):
                     asked = True
                     self._launch(entry)
             except Exception:
@@ -463,6 +586,7 @@ class Resumer:
                     self._set(entry, FAILED, "refused")
             if asked and not self._was_started(entry):
                 self._unstamp(entry, stamps)
+            self._owe(entry, stamps)
             self._save()
             if asked:
                 self._watch(entry)
@@ -479,21 +603,44 @@ class Resumer:
         self._set(entry, RUNNING)
         return True
 
+    def _opened(self, entry: dict) -> bool:
+        """Whether somebody had the session since and ended it: it does not run
+        (`_taken`), and a CLI has resumed it, by what its transcript had gained
+        when that was read, or by its being longer now. Where it was not read,
+        longer than it was at the start is all there is to go by."""
+        added = self._added.get(entry["session"])
+        known = entry.get("size") if added is None else added.length
+        path = self._core.store.get_session(entry["session"]).jsonl_path
+        try:
+            opened = (added is not None and added.resumed) or (
+                known is not None and os.stat(path).st_size > known
+            )
+        except (OSError, TypeError):
+            return False
+        if opened:
+            self._set(entry, SKIPPED, "opened")
+        return opened
+
     def _stamp(self, entry: dict, before: dict[str, float]) -> bool:
         """The loop guard's stamp, on the disk before anything is started: it is
         all there is between a crash and a loop of them. With none written the
         session stays stopped. *before* is the stamps without it."""
+        if self._stamped(entry, before):
+            return True
+        self._set(entry, FAILED, "unsaved")
+        return False
+
+    def _stamped(self, entry: dict, before: dict[str, float]) -> bool:
         try:
             self._core.state.set_auto_resumed({**before, entry["session"]: self._clock()})
             return True
         except OSError as exc:
-            log.error("session %s is not resumed: its stamp was not saved (%s)", entry["session"], exc)
-            self._set(entry, FAILED, "unsaved")
+            log.error("session %s is left alone: its stamp was not saved (%s)", entry["session"], exc)
         self._unstamp(entry, before)
         return False
 
     def _unstamp(self, entry: dict, before: dict[str, float]) -> None:
-        """It was not started, so the next interruption does not hold it. When
+        """Nothing was done to it, so the next interruption does not hold it. When
         that can't be written the stamp is on the disk until the next save."""
         try:
             self._core.state.set_auto_resumed(before)
@@ -529,10 +676,14 @@ class Resumer:
         log.warning("session %s: no sandbox could be made, so it was ended", entry["session"])
         told = self._plan["told"] and entry["state"] == RESUMED
         self._set(entry, FAILED, "no-box")
+        if entry.get("message") == DUE and not self._stopped:
+            self._unsend(entry, "no-box")
+            self._messages = [message for message in self._messages if message.entry is not entry]
         if not self._over:
             self._save()
         if told and not self._stopped:
             self._say(NOT_RESUMED_MSGID, [entry])
+        self._end()
 
     def _watch(self, entry: dict) -> None:
         """Until this one's CLI is up, or it failed, or it has had its time; and
@@ -572,6 +723,173 @@ class Resumer:
         if self._core.state.is_sandboxed(entry["session"]) and not record.session.sandboxed:
             return False  # `require_box` is about to end it
         return record.cli_ever_ran
+
+    # -- the messages ----------------------------------------------------------------------
+
+    def _owe(self, entry: dict, stamps: dict[str, float]) -> None:
+        """The entry has just been settled. One that runs again and was at work
+        when it went down is owed the message, unless that was long ago. One that
+        somebody else started had no look from the loop guard yet: *stamps* is
+        what it goes by, without one of a launch that came to nothing. In a plan
+        an earlier start left, one that ran before this start did anything gets
+        none: no service saw what was typed into it."""
+        if entry["state"] not in (RESUMED, RUNNING) or entry.get("message"):
+            return
+        facts = (self._facts or {}).get(entry["session"])
+        if facts is None or not facts.working or facts.last_at is None:
+            return
+        if self._clock() - facts.last_at > crashresume.CONTINUE_MAX_AGE_S:
+            return
+        if self._setting() != crashresume.CONTINUE:
+            return
+        if entry["session"] in self._found_running and not self._found_now:
+            self._unsend(entry, "restarted")
+            return
+        if entry["state"] == RUNNING and crashresume.too_soon(stamps.get(entry["session"]), self._clock()):
+            self._unsend(entry, "held")
+            return
+        entry["message"] = DUE
+        self._messages.append(_Message(entry))
+        if not self._delivery:
+            self._delivery = self._timeout_add(MESSAGE_POLL_MS, self._deliver)
+
+    def _deliver(self) -> bool:
+        """One look at each message that is open."""
+        for message in list(self._messages):
+            message.waited += MESSAGE_POLL_MS
+            due = message.entry["message"] == DUE
+            self._see_to(message, self._try_to_send if due else self._look_if_taken)
+        self._end()
+        if self._messages and not self._over:
+            return True
+        self._delivery = 0
+        return False
+
+    def _see_to(self, message: _Message, step: Callable, *args) -> None:
+        try:
+            step(message, *args)
+        except Exception:
+            log.exception("session %s: its message could not be seen to", message.entry["session"])
+            if message not in self._messages:
+                return
+            if message.entry["message"] == DUE:
+                self._close(message, "not-ready")
+            elif step == self._look_if_taken:
+                self._messages.remove(message)
+
+    def _try_to_send(self, message: _Message, added: crashresume.Added | None = None) -> None:
+        """Type it, wait, or let it be: the first rule that holds. *added* is what
+        `crashresume.added` said of the transcript, once that has been read."""
+        entry = message.entry
+        if self._setting() != crashresume.CONTINUE:
+            self._close(message, "setting")
+            return
+        record = self._live(entry["session"])
+        if record is None or not record.session.host.alive() or entry["state"] not in (RESUMED, RUNNING):
+            self._close(message, "ended")
+            return
+        session = record.session
+        if message.pty != record.pty_id:
+            message.pty, message.free = record.pty_id, 0  # a client's, in place of ours
+        if session.launch_pending:
+            message.free = 0  # whether it has its box is not known before (`require_box`)
+        elif self._core.state.is_sandboxed(entry["session"]) and not session.sandboxed:
+            self._close(message, "no-box")
+            return
+        elif session.turn_seen or session.pty.had_input() or session.closing:
+            self._close(message, "somebody")
+            return
+        elif session.turn_pending() or not session.takes_prompt():
+            message.free = 0
+        elif added is None:
+            message.free += 1
+        if message.free >= READY_POLLS and not message.reading and self._is_untouched(message, added):
+            self._send(message, session)
+        elif message.entry["message"] == DUE and message.waited >= MESSAGE_HOLD_S * 1000:
+            self._close(message, "not-ready")
+
+    def _is_untouched(self, message: _Message, added: crashresume.Added | None) -> bool:
+        """Whether nobody had the session since it went down, by its transcript,
+        as of this turn of the main loop. One that has grown is read on a thread
+        first; the answer is good for the length it was read at, and one that grew
+        again is waited for anew. Somebody's closes the message, and so does one
+        that can't be read."""
+        entry = message.entry
+        session = self._core.store.get_session(entry["session"])
+        try:
+            length = os.stat(session.jsonl_path).st_size
+        except (AttributeError, TypeError, OSError):
+            self._close(message, "somebody")
+            return False
+        if length <= entry["size"]:
+            return True
+        if added is None:
+            self._read_added(message, session.jsonl_path)
+            return False
+        if added.somebodys:
+            self._close(message, "somebody")
+            return False
+        if added.length != length:
+            message.free = 0
+        return added.length == length
+
+    def _read_added(self, message: _Message, path) -> None:
+        def landed(added) -> None:
+            message.reading = False
+            if self._over or message not in self._messages:
+                return
+            if added is None:
+                added = crashresume.Added(0, True, True)  # it can't be read
+            self._see_to(message, self._try_to_send, added)
+            self._end()
+
+        message.reading = True
+        size = message.entry["size"]
+        self._on_thread(lambda: crashresume.added(path, size), landed)
+
+    def _send(self, message: _Message, session) -> None:
+        """The loop guard's stamp, for one that no launch of ours stamped; then
+        `sent`, on the disk: a service that dies in between has not typed it, and
+        the next one never does. Without either nothing is typed."""
+        entry, plan = message.entry, self._plan
+        text = crashresume.message(plan["kind"], self._facts[entry["session"]], self._clock())
+        stamps = self._core.state.get_auto_resumed() if entry["state"] == RUNNING else None
+        if stamps is not None and not self._stamped(entry, stamps):
+            self._close(message, "unsaved")
+            return
+        entry["message"] = SENT
+        try:
+            self._core.state.set_interruption(self._core.app_id, plan)
+        except Exception as exc:
+            log.error("session %s is not asked to go on: that was not saved (%s)", entry["session"], exc)
+            self._close(message, "unsaved")
+            if stamps is not None:
+                self._unstamp(entry, stamps)
+            return
+        message.waited = 0
+        log.info("session %s: asked to go on", entry["session"])
+        session.inject_prompt_unfocused(text)
+
+    def _look_if_taken(self, message: _Message) -> None:
+        """A turn says that it was read as a prompt. With none it may have gone
+        into a dialog, and the person is told that nobody was asked."""
+        record = self._live(message.entry["session"])
+        if record is not None and record.session.turn_seen:
+            self._messages.remove(message)
+        elif message.waited >= self._taken_wait_ms:
+            self._close(message, "not-taken")
+
+    def _close(self, message: _Message, why: str) -> None:
+        self._messages.remove(message)
+        self._unsend(message.entry, why)
+        self._save()
+
+    @staticmethod
+    def _unsend(entry: dict, why: str) -> None:
+        entry["message"], entry["message_why"] = UNSENT, why
+        log.info("session %s: not asked to go on (%s)", entry["session"], why)
+
+    # -- the session's record --------------------------------------------------------------
 
     def _live(self, session_id: str):
         """The session's `SessionRecord` as of now, whoever started it: a client

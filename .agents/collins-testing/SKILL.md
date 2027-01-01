@@ -478,8 +478,10 @@ by itself. Two things the harness does differently from life: it starts the keep
 before the service, which on the same boot reads as *another keeper* (`killed`), so
 the scenario of a stop by hand lets the service start its own (`COLLINS_KEEPER=none`
 in the check's environment as `start_keeper` reads it, not in the service's); and
-`COLLINS_RESUME_SETTLE_S` / `COLLINS_RESUME_STAGGER_S` shorten the resumer's waits,
-beside the debug API alone. A plan can also be staged: `interruptions` in the
+`COLLINS_RESUME_SETTLE_S` / `COLLINS_RESUME_STAGGER_S` / `COLLINS_RESUME_TAKEN_S`
+shorten the resumer's waits, beside the debug API alone. Its shim's transcripts carry
+the real time, since a session is told to go on only within a day of its last record,
+and it says that it is at work with OSC 9;4, which is how a message is seen taken. A plan can also be staged: `interruptions` in the
 `state.json` of a service that is not running, `found` now
 (`check_tabless_notifications.py`, for what the person is told).
 

@@ -4110,12 +4110,12 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | Setting | Value | What it does |
 | --- | --- | --- |
 | `claude_cli_path` | string | Where the CLI is when the service's `PATH` doesn't say. |
-| `notify_command` | string | A command run for a notification when no client is attached, and always for sessions left stopped because they kept going down. |
+| `notify_command` | string | A command run for a notification when no client is attached, and always for sessions left stopped, or not told to go on, because they kept going down. |
 | `notify_finish_delay` | integer | Seconds a finished session stands idle before its notification command runs. |
 | `title_model` | string | The `--model` for generated session titles; empty is automatic. |
 | `icon_model` | string | The `--model` for generated project icons; empty is automatic. |
 | `auto_renew_login` | boolean | Repair an expired CLI login with one headless run. |
-| `resume_interrupted_sessions` | string | What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and `continue` resume them. |
+| `resume_interrupted_sessions` | string | What becomes of the sessions a crash or a reboot took: `off` leaves them stopped, `reopen` and `continue` resume them, and `continue` also sends those that were at work a message to go on, which spends tokens with nobody watching. |
 | `worktree_new_sessions` | boolean | Start new sessions in a git worktree. |
 | `clone_directory` | string | Where a cloned repository goes by default. |
 | `sandbox_new_sessions` | boolean | Start new sessions sandboxed. |

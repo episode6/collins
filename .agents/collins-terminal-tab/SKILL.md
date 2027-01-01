@@ -1803,7 +1803,8 @@ The `Session` is the service's (spec §3.19). The pieces:
   `_stop_services`). It works through the plan once: the store's first scan
   (`SessionStore.scanned`, not the first `refreshed`: a title that lands redraws
   the rows before it), 5 s, then what needs no launch all at once (`unbound`
-  with no transcript, archived with its project or alone, gone; then a plan of an
+  with no transcript, archived with its project or alone, gone, or live already, so
+  that no row calls a session stopped that somebody has; then a plan of an
   earlier start over `PLAN_STALE_S` old; the setting; and only then the guard, no
   CLI, over 20 of one plan, what an earlier start got to included), then the
   transcripts on a thread for the order, then a launch at a time. **The next
@@ -1814,9 +1815,18 @@ The `Session` is the service's (spec §3.19). The pieces:
     So is that of a launch that started nothing (refused, running, gone): a stamp
     says that Collins started it.
   - **It asks for no session with a live record**, whatever runs there: the entry
-    is `running`, with no stamp. `_spawn_agent` closes a pty with no CLI in front
+    is `running`, with no stamp from the launch. `_spawn_agent` closes a pty with no CLI in front
     as the shell an agent left, and a window's launch still on its way is one too.
     Every other save may fail: the plan in memory is the one that counts.
+  - One with no live record that somebody resumed since is `skipped: opened`: they
+    ended it. **A transcript longer than the entry's `size` does not say so**: a CLI
+    that is hung up on writes for half a second more (a `tool_result` for the call it
+    cut, a `queue-operation` per background task), and `Restart=on-failure` can take
+    `size` first. The reading before the launches judges what was added
+    (`crashresume.added`: `resumed` is any `assistant`, or a `user` line without a
+    `tool_result`, the lost-task note counting, since only a resume writes one).
+    At its turn one stat: longer than at that reading is `opened` whatever was
+    written. With nothing read it is `size` the stat is held against.
   - **It holds no `SessionRecord`.** A window that comes second spawns
     the same session: refused if ours is up (it attaches), else our pty is closed
     for its own. So each look finds the live record by the session's id, the
@@ -1831,8 +1841,36 @@ The `Session` is the service's (spec §3.19). The pieces:
     the length the transcript had before anything was resumed. In doubt a session
     was not working.
   - `_finish` posts the rows (`_tell`), saves `told`, then removes the plan, so a
-    start that dies in between tells nobody twice. `require_box` can refuse after
+    start that dies in between tells nobody twice. With a message open the plan stays
+    until that is settled (`_end`), and `told_messages` is saved the same way. `require_box` can refuse after
     that: `_no_box` then says so for that session alone, unless the service stops.
+- **The message** (`continue`; `Resumer._owe`, `_deliver`, `_try_to_send`, `_send`) is
+  typed into somebody's agent with nobody watching. An entry is owed one in the step
+  that makes it `resumed` or `running`, off the facts read at the start, and every
+  way of not knowing (no `size`, a reading that took over 60 s, no time in the
+  transcript, one over a day old) owes none. A timer of its own, 500 ms, looks at
+  each. What to keep:
+  - **Never twice.** `sent` goes to the disk through `set_interruption` itself, whose
+    failure sends nothing, and only then is a key written. `due` found by a later
+    start becomes `unsent: restarted`: a session under the keeper has run on, and an
+    adopted record's `turn_seen` and `had_input` start False again.
+  - **Never behind a person.** `turn_seen`, `had_input()` and `closing` of the live
+    record end it at every look, and those know only that pty: what somebody did on
+    one that is gone is in the transcript. Right before the send its length is
+    compared with the entry's `size`; one that grew is read on a thread
+    (`crashresume.added`'s `somebodys`, for which the lost-task note is nobody's too;
+    256 KiB at most), and the landing asks every rule and the
+    length again and types in that same turn of the main loop.
+  - An attached window that nobody types in is no input: focus, motion, resize and
+    theme reports are `ptyserver._NOBODYS_INPUT` (a wheel step too; a click counts).
+  - A `running` entry has no stamp from a launch, so the message writes it, before
+    `sent`; with one there already it is `unsent: held` and pushed. In a plan an
+    earlier start left, one found running at the settle is `unsent: restarted`: no
+    service saw what was typed into it.
+  - A box free for four looks in a row, no `launch_pending`: a dialog can draw itself
+    right after a first free box. One that never comes free is let go after 180 s.
+  - Typed and no `turn_seen` in 30 s is `not-taken`, told as not asked, and **not
+    typed again**: it may have gone into a dialog.
   Tests: `tests/test_resumer.py` (a fake core and clock over a real state),
   `tests/fixtures/crashresume/`, `scripts/check_crash_resume.py`.
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable

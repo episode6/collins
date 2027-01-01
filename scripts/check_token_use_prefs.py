@@ -172,6 +172,12 @@ state: dict = {}
 # -- the steps ---------------------------------------------------------------
 
 
+def resume_row():
+    """A *Resume interrupted sessions* row built anew."""
+    rows = tokensettings.build_token_rows(AppState(), lambda: None)
+    return next(row for row in rows if row.get_title() == "Resume interrupted sessions")
+
+
 def stage() -> bool:
     """Wait for the window, then open preferences the menu item would."""
     global tries
@@ -304,8 +310,8 @@ def step_layout() -> bool:
     check("the renew switch opens on (the default)", isinstance(renew, Adw.SwitchRow) and renew.get_active())
     values = [resume.get_model().get_string(i) for i in range(resume.get_model().get_n_items())]
     check(
-        "interrupted sessions are reopened or not, and reopened by default",
-        values == ["Off", "Reopen"] and resume.get_selected() == 1,
+        "interrupted sessions are left, reopened or told to go on, and reopened by default",
+        values == ["Off", "Reopen", "Continue"] and resume.get_selected() == 1,
         (values, resume.get_selected()),
     )
     check(
@@ -389,15 +395,33 @@ def step_catalog() -> bool:
     e2e_service.settle()
     kept = AppState().get_setting("resume_interrupted_sessions")
     check("and Reopen writes it back", kept == "reopen", kept)
+    state["resume"].set_selected(2)
+    e2e_service.settle()
+    kept = AppState().get_setting("resume_interrupted_sessions")
+    check("and Continue, the one that spends", kept == "continue", kept)
+    shown = resume_row().get_selected_item().get_string()
+    check("which a row built anew shows", shown == "Continue", shown)
+    state["resume"].set_selected(1)
+    e2e_service.settle()
+    # A word from a service of some other build, straight in the mirror.
+    mirror = state["win"].state.settings
+    mirror["resume_interrupted_sessions"] = "sometimes"
+    rows = tokensettings.build_token_rows(state["win"].state, lambda: None)
+    row = next(row for row in rows if row.get_title() == "Resume interrupted sessions")
+    mirror["resume_interrupted_sessions"] = "reopen"
+    shown = row.get_selected_item().get_string()
+    check("and one with a word it does not know shows Reopen", shown == "Reopen", shown)
     # When they come back, for a service that does not start with its machine.
     # This one's app id has no unit, so what it says of itself is set here.
-    after = "After a crash or restart of the service's machine."
+    after = (
+        "After a crash or restart of the service's machine. Continue also tells sessions that were "
+        "working to go on, which spends tokens with nobody watching."
+    )
     check("the row says when", state["resume"].get_subtitle() == after, state["resume"].get_subtitle())
     said = {}
     for word in ("boot", "login", "window"):
         apilink.call({"t": "debug.sandbox", "target": "core", "name": "__setattr__", "args": ["autostart", word]})
-        rows = tokensettings.build_token_rows(AppState(), lambda: None)
-        row = next(row for row in rows if row.get_title() == "Resume interrupted sessions")
+        row = resume_row()
         e2e_service.settle()
         said[word] = row.get_subtitle()
     check(

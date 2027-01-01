@@ -1912,7 +1912,7 @@ def test_the_state_file_is_made_the_users_alone(app_state, monkeypatch):
 def _plan(session="0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0", **more):
     entries = [{"session": session, "state": "pending", "size": 7}]
     when = {"found": 100.5, "down": 0, "last_up": 50.25}
-    return {"kind": "crash", **when, "entries": entries, "told": False, **more}
+    return {"kind": "crash", **when, "entries": entries, "told": False, "told_messages": False, **more}
 
 
 def _durables(app_state, monkeypatch) -> list[bool]:

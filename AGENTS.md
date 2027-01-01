@@ -122,18 +122,29 @@ store has scanned, each session is resumed by the phone's request
 (`ServiceCore.resume_request`, `ask`) with nothing typed, one at a time, 20 at
 most, those that were at work first (`crashresume.transcript_facts`, over the bytes
 the transcript had at the start that found it), under the setting
-`resume_interrupted_sessions` (`off`, `reopen`, `continue`; the last resumes as
-`reopen` does). **No session is started before its stamp is on the disk**
+`resume_interrupted_sessions` (`off`, `reopen`, `continue`). **No session is started before its stamp is on the disk**
 (`auto_resumed`): one resumed by itself less than three hours ago stays stopped.
 **It asks for no session that has a live pty**, whatever runs in it: a client that
-opened the session first keeps it. A stop leaves the plan
+opened the session first keeps it. Nor for one that runs no more and that somebody
+resumed since, by what its transcript gained: the last lines of a CLI that was still
+dying (a `tool_result`, a `queue-operation`) are nobody's. **With `continue` those that
+were at work less than a day ago are then told to go on** (`crashresume.message`,
+`Resumer._deliver`), the one prompt Collins submits with nobody asking, off by
+default: beside the launches, into a box free for two seconds, once
+(`sent` is on the disk before the first key, and a later start sends nothing an
+earlier one owed), and never behind a person: input, a turn or a close ends it, and
+so does a transcript that gained a word of anybody's, the CLI's note on a lost task
+not being one (`crashresume.added`). A session somebody else opened is told too, and its message
+stamped as a launch is, so nothing is done to a session twice in three hours. A stop
+leaves the plan
 to the next start, a keeper that can't be read leaves it waiting with the rows, and
 one over an hour old when it is taken up starts nothing. **The person is told once
 the last entry is settled**: a notification of kind `interrupted`, no session, for
-each thing that became of them (`resumer`'s msgids, `ServiceCore._interrupted_notify`),
-naming no session a client opened first or that is archived or gone by then,
-a word of the service's own as the web interface's is. The one on sessions the guard
-left stopped runs the `notify_command` whoever is attached (`sink(always=True)`), and
+each thing that became of them, and once the last message is settled for who was
+asked to go on and who was not, after which the plan goes (`resumer`'s msgids, `ServiceCore._interrupted_notify`),
+naming no session a client opened since or that is archived or gone by then,
+a word of the service's own as the web interface's is. The two on what the guard
+held back run the `notify_command` whoever is attached (`sink(always=True)`), and
 no other row does.
 Those records, and a row that
 comes, goes or changes its session or its `cli`, are the only durable saves
@@ -1058,8 +1069,8 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | Whether the person was told of the sessions an earlier version archived and left running (`archived_running_notified`: `ptys` and `agents`, each true once looked at) | `state.json` (the service's alone) |
 | The last run of each app id's service: its boot id, when it started, when its stop began (0 while it runs), its keeper's pid and start time, and `ended`, the sessions whose CLI ran that its own stop ended because no keeper held them: the next start of this app id takes those as interrupted after a reboot (`crashresume.clean_service_run`) | `state.json` (`service_runs`, the service's alone, every write synced to the disk) |
-| The sessions an interruption took, by app id, from the start that finds it on (`crashresume.new_plan`: its kind, when, and per session a state and its transcript's size at that moment) | `state.json` (`interruptions`, the service's alone, synced) |
-| When each session was last resumed by itself (session id → time, three hours of it, the loop guard's) | `state.json` (`auto_resumed`, the service's alone, synced) |
+| The sessions an interruption took, by app id, from the start that finds it on (`crashresume.new_plan`: its kind, when, and per session a state, its transcript's size at that moment and, once it is owed one, what became of its message) | `state.json` (`interruptions`, the service's alone, synced) |
+| When each session was last resumed, or told to go on, by itself (session id → time, three hours of it, the loop guard's) | `state.json` (`auto_resumed`, the service's alone, synced) |
 | The sessions the last stop ended whose CLI ran (none when a keeper kept them running), whichever app id's service that was; no start reads it (`service_runs` has each app id's own) and no client, a window reopening its own `open_tabs` | `state.json` (`resume_on_start`, the service's alone) |
 | What a session's launch able to route needs (the tools found, the reach socket, the pty, and as `env` the variables of `reach_session_env`; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |

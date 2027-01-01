@@ -720,6 +720,7 @@ class ServiceCore:
                 found_now=self._interruption_found,
                 settle_s=seconds("COLLINS_RESUME_SETTLE_S", resumer.SETTLE_S, self.debug),
                 stagger_s=seconds("COLLINS_RESUME_STAGGER_S", resumer.STAGGER_S, self.debug),
+                taken_wait_s=seconds("COLLINS_RESUME_TAKEN_S", resumer.TAKEN_WAIT_S, self.debug),
             )
             self._resumer.start()
         except Exception:
